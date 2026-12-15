@@ -44,6 +44,10 @@ interface PersonalTestFlashcardsProps {
   assessments: Record<string, FlashcardAssessmentStatus>;
   reviewedIds: string[];
   hasStartedExercises: boolean;
+  exercisesReady?: boolean;
+  generationStatus?: "idle" | "generating" | "ready" | "error";
+  generationError?: string | null;
+  onRetryGeneration?: () => void;
   onIndexChange: (nextIndex: number) => void;
   onFlippedChange: (nextFlipped: boolean) => void;
   onFilterChange: (nextFilter: FlashcardDeckFilter) => void;
@@ -67,6 +71,10 @@ export function PersonalTestFlashcards({
   assessments,
   reviewedIds,
   hasStartedExercises,
+  exercisesReady = true,
+  generationStatus = "ready",
+  generationError = null,
+  onRetryGeneration,
   onIndexChange,
   onFlippedChange,
   onFilterChange,
@@ -336,14 +344,34 @@ export function PersonalTestFlashcards({
               <span>Xem lại từ đầu</span>
             </Button>
 
-            <Button
-              type="button"
-              onClick={onStartTest}
-              className="w-full sm:w-auto gap-2 cursor-pointer font-bold px-6 shadow-sm"
-            >
-              <span>{hasStartedExercises ? "Quay lại bài kiểm tra" : "Bắt đầu kiểm tra"}</span>
-              <ArrowRight className="h-4 w-4" />
-            </Button>
+            {generationStatus === "error" && onRetryGeneration ? (
+              <Button
+                type="button"
+                variant="destructive"
+                onClick={onRetryGeneration}
+                className="w-full sm:w-auto gap-2 cursor-pointer font-bold px-6 shadow-sm"
+                title={generationError ?? undefined}
+              >
+                <RotateCcw className="h-4 w-4" />
+                <span>Thử tạo lại bài tập</span>
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                onClick={onStartTest}
+                disabled={!exercisesReady}
+                className="w-full sm:w-auto gap-2 cursor-pointer font-bold px-6 shadow-sm disabled:opacity-60"
+              >
+                <span>
+                  {!exercisesReady
+                    ? "Đang chuẩn bị bài tập AI..."
+                    : hasStartedExercises
+                    ? "Quay lại bài kiểm tra"
+                    : "Bắt đầu kiểm tra"}
+                </span>
+                <ArrowRight className="h-4 w-4" />
+              </Button>
+            )}
           </div>
         </div>
       </div>

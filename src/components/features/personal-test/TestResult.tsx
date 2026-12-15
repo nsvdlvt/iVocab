@@ -33,6 +33,9 @@ interface TestResultProps {
   attempt: PersonalTestAttemptRecord;
   grading: OverallGradingResult;
   onRetry: () => void;
+  backHref?: string;
+  backLabel?: string;
+  retryLabel?: string;
 }
 
 export function TestResult({
@@ -40,6 +43,9 @@ export function TestResult({
   attempt,
   grading,
   onRetry,
+  backHref = "/u/personal-test",
+  backLabel = "Quay về danh sách",
+  retryLabel = "Làm lại bài thi",
 }: TestResultProps) {
   const [activeTab, setActiveTab] = useState<"summary" | "review">("summary");
 
@@ -87,6 +93,7 @@ export function TestResult({
           </div>
           <span className="text-xs font-medium text-muted-foreground mt-1">
             Độ chính xác: {grading.accuracyPercentage}%
+            <span className="block text-xs">Mỗi câu đúng được 1 điểm. Tổng điểm quy về thang 100. Flashcards không tính điểm.</span>
           </span>
         </div>
 
@@ -143,7 +150,7 @@ export function TestResult({
             className="gap-2 cursor-pointer font-bold rounded-xl shadow-xs"
           >
             <RotateCcw className="h-4 w-4" />
-            <span>Làm lại bài thi</span>
+            <span>{retryLabel}</span>
           </Button>
 
           <Button
@@ -158,14 +165,14 @@ export function TestResult({
           </Button>
 
           <Link
-            href="/u/personal-test"
+            href={backHref}
             className={cn(
               buttonVariants({ variant: "ghost", size: "lg" }),
               "gap-2 cursor-pointer text-muted-foreground hover:text-foreground rounded-xl"
             )}
           >
             <ArrowLeft className="h-4 w-4" />
-            <span>Quay về danh sách</span>
+            <span>{backLabel}</span>
           </Link>
         </div>
       </div>
@@ -217,11 +224,11 @@ export function TestResult({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              {grading.exerciseSummaries.map((ex) => (
+              {grading.exerciseSummaries.map((ex, index) => (
                 <Card key={ex.exerciseType} className="rounded-2xl border border-border/80 bg-card p-4 space-y-3">
                   <div className="space-y-1">
                     <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider block">
-                      {ex.exerciseType}
+                      Phần {index + 1}
                     </span>
                     <h4 className="text-sm font-bold text-foreground">
                       {ex.exerciseLabel}
@@ -233,6 +240,13 @@ export function TestResult({
                       <span className="text-muted-foreground">Đúng {ex.correctQuestions}/{ex.totalQuestions} câu</span>
                       <strong className="font-mono text-primary font-bold">{ex.score}%</strong>
                     </div>
+                    {ex.exerciseType === "lexico_grammar" && (
+                      <div className="space-y-1 text-xs [overflow-wrap:anywhere]">
+                        <p>Sai hoặc bỏ trống {ex.totalQuestions - ex.correctQuestions} câu</p>
+                        {grading.questionResults.filter(q => q.exerciseType === ex.exerciseType && !q.isCorrect)
+                          .map(q => <p key={q.questionKey}><b>{q.targetWord}</b>{q.grammarTopic && " — " + q.grammarTopic}</p>)}
+                      </div>
+                    )}
                     <Progress value={ex.score} className="h-2" />
                   </div>
                 </Card>
@@ -276,7 +290,7 @@ export function TestResult({
                             {q.setLabel}
                           </Badge>
                           <Badge variant="secondary" className="text-[10px] font-mono">
-                            {q.exerciseType}
+                            {q.exerciseType === "lexico_grammar" ? "Lexico-Grammar" : q.exerciseType}
                           </Badge>
                         </div>
                         <span className="font-semibold text-destructive">Chưa đúng</span>

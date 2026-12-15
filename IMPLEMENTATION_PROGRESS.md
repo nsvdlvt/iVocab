@@ -103,3 +103,50 @@ Consolidated Vocabee's multi-workspace routing (`Choose Workspace`, `Vocabeer`, 
   - `/u`, `/u/vocabulary` (unauthenticated) → `307 /login?next=...`
   - `/admin` (unauthenticated) → `307 /login?next=%2Fadmin`
   - `/`, `/login`, `/u/dictionary` → `200`
+
+---
+
+## Refactor Personal Test into Independent "Tổng hợp" (Comprehensive Practice) Learning Mode
+
+### Completed Phases
+1. **Phase 1 — Architecture Audit**: Audited `src/app/u/personal-test/*`, `src/components/features/personal-test/*`, `src/lib/personal-test/*`, and `src/app/u/vocabulary/[setId]/page.tsx` (`StudyModes`).
+2. **Phase 2 — Decoupled Feature Modules (`src/features/comprehensive-practice/`)**:
+   - Created `types/index.ts`, `schemas/index.ts`, `services/exercise-engine.ts`, `services/session-storage.ts`, `hooks/useComprehensivePracticeSession.ts`, and `components/shared.ts`.
+   - Made `TestProgress.tsx`, `TestResult.tsx`, and `PersonalTestFlashcards.tsx` configurable for both Personal Test and Comprehensive Practice without duplicating any exercise or grading code.
+3. **Phase 3 & 4 — "Tổng hợp" Entry Point & Vocabulary Selection Popup**:
+   - Added **"Tổng hợp"** learning mode to `StudyModes` (`src/components/features/vocabulary/StudyModes.tsx`) on `/u/vocabulary/[setId]`.
+   - Built `VocabularySelectionDialog` (`src/features/comprehensive-practice/components/VocabularySelectionDialog.tsx`) with automatic current-set loading, all-words default selection (respecting 45-word unique cap), search, select/deselect all, optional **"Thêm bộ từ khác"** multi-set picker, responsive desktop modal & mobile full-screen sheet with safe areas and background scroll lock.
+4. **Phase 5 & 6 — Independent Learning Session & Async AI Generation**:
+   - Added `/u/vocabulary/[setId]/comprehensive` route (`src/app/u/vocabulary/[setId]/comprehensive/page.tsx`) and `ROUTES.VOCABULARY_COMPREHENSIVE`.
+   - Added independent API routes: `GET /api/comprehensive-practice/vocabulary`, `POST /api/comprehensive-practice/sessions`, `POST /api/comprehensive-practice/generate` with Supabase auth, ownership verification, and rate limiting.
+   - Built `ComprehensivePracticeSession` & `useComprehensivePracticeSession`: opens Stage 1 (Flashcards) immediately from DB snapshots, generates the 4 AI exercise types asynchronously in the background with `AbortController`, duplicate-request prevention, honest status indicator, error retry preserving flashcard progress, and full 6-stage flow (Flashcards → Matching → Sentence Completion → Synonyms Matching → Cloze Test → Results).
+5. **Phase 7 & 8 — Independence & Testing**:
+   - Verified zero imports from standalone `/personal-test` page components.
+   - Added unit tests in `src/features/comprehensive-practice/__tests__/session-storage.test.ts` (51/51 tests passing across `src/lib/personal-test/__tests__` and `src/features/comprehensive-practice/__tests__`).
+
+- Lexico-Grammar 1/10 — Đã rà soát hai luồng dùng chung bộ sinh đề, trình hiển thị và chấm điểm. Phát hiện giới hạn 45 từ và phiên bản v1.
+
+- Lexico-Grammar 2/10 — Thêm kiểu và schema v2, ID nguồn, kiểm tra dạng từ, đáp án và độ phủ. Giữ schema v1 cho đề cũ.
+
+- Lexico-Grammar 3/10 — Tách prompt HSG khỏi Matching, dùng chung cấu hình AI và thay cả luồng tạo đề từ trợ lý.
+
+- Lexico-Grammar 4/10 — Kiểm tra độc lập các phương án, tối đa ba vòng cho câu lỗi, giữ câu đạt và giới hạn hai nhóm Lexico chạy song song.
+
+- Lexico-Grammar 5/10 — Hiển thị từng câu, khóa đáp án theo ID và hỗ trợ quay lại. Trên điện thoại các lựa chọn xếp dọc.
+
+- Lexico-Grammar 6/10 — Hiện nghĩa từng phương án và phần giải thích, bản dịch, ngữ pháp, cách dùng sau khi chọn.
+
+- Lexico-Grammar 7/10 — Chấm bằng ID, giữ trọng số một điểm mỗi câu cho toàn đề, hiển thị từ và chủ điểm cần ôn.
+
+- Lexico-Grammar 8/10 — Đề v1 dùng lại giao diện, tên dạng bài và cách chấm đồng nghĩa. Không thay đổi dữ liệu cũ hoặc SRS.
+
+- Lexico-Grammar 9/10 — 57 kiểm thử đạt. Chrome 375 và 1280 px đã kiểm tra component với dữ liệu thử, khóa đáp án, điều hướng và hiển thị lời giải. Cloudflare thật lỗi kết nối.
+
+- Lexico-Grammar 10/10 — 60/60 kiểm thử đạt, tsc --noEmit đạt, Next.js production build --webpack thành công (48/48 trang tĩnh) với Be Vietnam Pro và Fredoka từ cache. Chưa xác minh chất lượng AI trực tuyến do lỗi kết nối máy chủ.
+
+### Lexico-Grammar — kiểm tra bổ sung ngày 15/12/2026
+
+- Lưu tạm phần đạt tối đa 10 phút trong tiến trình máy chủ cho từng tài khoản. Khi dữ liệu thay đổi hoặc đã tạo đề thành công, không dùng lại bản nháp cũ.
+- Tách nhỏ nhóm có JSON bị cắt và chỉ tạo lại câu có kết quả kiểm tra lỗi. Kiểm tra cả luồng xác nhận từ trợ lý với phản hồi AI giả lập trong bộ kiểm thử.
+- 85/85 kiểm thử thuộc 12 tệp đạt. TypeScript và ESLint cho phần kiểm tra bổ sung đạt. Next.js production build bằng Webpack thành công, 48/48 trang tĩnh, dùng phông chữ gốc từ bộ nhớ đệm.
+- Chưa kiểm chứng nội dung sinh trực tuyến vì môi trường không phân giải được api.cloudflare.com (ENOTFOUND).

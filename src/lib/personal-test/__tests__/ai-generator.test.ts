@@ -8,6 +8,12 @@ import { validateVocabeeTestJson } from "../vocabee-test-validator";
 import { AIValidationError } from "@/lib/ai/errors";
 import type { DeduplicatedTargetWord } from "../vocabulary-selection";
 
+import { gradeVocabeeTest, getQuestionKey } from "../vocabee-test-grader";
+import { LexicoGrammarItemSchema, LexicoGrammarExerciseSchema } from "../vocabee-test-schema";
+import { matchesTarget } from "../word-forms";
+
+import { lexicoResponse, buildValidSetJson } from "./generation-fixtures";
+
 function makeTargets(words: string[]): DeduplicatedTargetWord[] {
   return words.map((w, idx) => ({
     normalizedWord: w.toLowerCase(),
@@ -25,59 +31,6 @@ function makeTargets(words: string[]): DeduplicatedTargetWord[] {
     sourceSetIds: ["set-1"],
     sourceSetTitles: ["Academic"],
   }));
-}
-
-function buildValidSetJson(setNumber: number, words: string[]) {
-  return {
-    id: `set-${setNumber}`,
-    label: `Academic Set ${setNumber}`,
-    words,
-    exercises: [
-      {
-        type: "matching",
-        items: words.map((w, idx) => ({
-          id: idx + 1,
-          word: w,
-          definition: `To perform action number ${idx + 1} in an academic context`,
-          explanation: `Giải thích chi tiết cho từ "${w}".`,
-        })),
-      },
-      {
-        type: "sentence_completion",
-        word_bank: words,
-        items: words.map((w, idx) => ({
-          id: idx + 1,
-          sentence: `Researchers plan to ___ the issue during phase ${idx + 1}.`,
-          answer: w,
-          explanation: `Chọn "${w}" vì phù hợp ngữ cảnh câu ${idx + 1}.`,
-        })),
-      },
-      {
-        type: "synonyms_matching",
-        items: words.map((w, idx) => ({
-          id: idx + 1,
-          word: w,
-          synonyms: [`synonymA${idx + 1}`, `synonymB${idx + 1}`],
-          explanation: `Từ đồng nghĩa diễn tả sắc thái tương tự của "${w}".`,
-        })),
-      },
-      {
-        type: "cloze_test",
-        word_bank: words,
-        passage: words
-          .map(
-            (_w, idx) =>
-              `In stage ${idx + 1}, teams must ___(${idx + 1})___ the plan carefully.`
-          )
-          .join(" "),
-        answers: words.map((w, idx) => ({
-          id: idx + 1,
-          answer: w,
-          explanation: `Vị trí (${idx + 1}) cần "${w}" để hoàn chỉnh nghĩa đoạn văn.`,
-        })),
-      },
-    ],
-  };
 }
 
 describe("Personal Test: AI Generation, Cloze Normalization & Repair Pipeline", () => {
@@ -116,11 +69,11 @@ describe("Personal Test: AI Generation, Cloze Normalization & Repair Pipeline", 
     const fullSet = buildValidSetJson(1, ["mitigate", "bolster", "scrutinize"]);
 
     const completer: AiTextCompleter = async (prompt) => {
+      if (prompt.startsWith("LEXICO_")) return lexicoResponse(prompt);
       if (prompt.includes("Part A")) {
         return JSON.stringify({
           label: fullSet.label,
           matching: fullSet.exercises[0],
-          synonyms_matching: fullSet.exercises[2],
           description: "Unsupported key that should be stripped",
         });
       }
@@ -136,14 +89,14 @@ describe("Personal Test: AI Generation, Cloze Normalization & Repair Pipeline", 
       completer,
     });
 
-    expect(test.schema).toBe("vocabee-test-v1");
+    expect(test.schema).toBe("vocabee-test-v2");
     expect(test.title).toBe("Academic Practice");
     expect(test.total_words).toBe(3);
     expect(test.total_sets).toBe(1);
     expect(test.sets[0].exercises.map((e) => e.type)).toEqual([
       "matching",
       "sentence_completion",
-      "synonyms_matching",
+      "lexico_grammar",
       "cloze_test",
     ]);
     expect(validateVocabeeTestJson(test).valid).toBe(true);
@@ -154,13 +107,13 @@ describe("Personal Test: AI Generation, Cloze Normalization & Repair Pipeline", 
     const targets = makeTargets(words);
 
     const completer: AiTextCompleter = async (prompt) => {
+      if (prompt.startsWith("LEXICO_")) return lexicoResponse(prompt);
       const wordsInPrompt = words.filter((w) => prompt.includes(`"${w}"`));
       const setObj = buildValidSetJson(1, wordsInPrompt);
       if (prompt.includes("Part A")) {
         return JSON.stringify({
           label: "Set",
           matching: setObj.exercises[0],
-          synonyms_matching: setObj.exercises[2],
         });
       }
       return JSON.stringify({
@@ -190,6 +143,7 @@ describe("Personal Test: AI Generation, Cloze Normalization & Repair Pipeline", 
     const valid = buildValidSetJson(1, ["mitigate", "bolster"]);
 
     const completer: AiTextCompleter = async (prompt) => {
+      if (prompt.startsWith("LEXICO_")) return lexicoResponse(prompt);
       if (prompt.includes("Part A")) {
         partACalls += 1;
         if (partACalls === 1) {
@@ -198,14 +152,12 @@ describe("Personal Test: AI Generation, Cloze Normalization & Repair Pipeline", 
           return JSON.stringify({
             label: "Academic",
             matching: brokenMatching,
-            synonyms_matching: valid.exercises[2],
           });
         }
         expect(prompt).toContain("VALIDATION ERRORS TO FIX");
         return JSON.stringify({
           label: "Academic",
           matching: valid.exercises[0],
-          synonyms_matching: valid.exercises[2],
         });
       }
 
@@ -243,11 +195,11 @@ describe("Personal Test: AI Generation, Cloze Normalization & Repair Pipeline", 
     fabricatedSentence.items[0].answer = "inventedword";
 
     const completer: AiTextCompleter = async (prompt) => {
+      if (prompt.startsWith("LEXICO_")) return lexicoResponse(prompt);
       if (prompt.includes("Part A")) {
         return JSON.stringify({
           label: "Academic",
           matching: valid.exercises[0],
-          synonyms_matching: valid.exercises[2],
         });
       }
       return JSON.stringify({
@@ -297,4 +249,146 @@ describe("Personal Test: AI Generation, Cloze Normalization & Repair Pipeline", 
     const res = validateVocabeeTestJson(raw);
     expect(res.valid).toBe(false);
   });
+});
+
+describe("Lexico-Grammar v2", () => {
+  it.each([5, 15, 45, 100])("covers all %i records, grades by stable ID after shuffling", async count => {
+    const targets = makeTargets(Array.from({length: count}, (_, i) => "term" + String(i).padStart(3, "0")));
+    const test = await generatePersonalTestWithAI({
+      title: "Batch", targetWords: targets,
+      completer: async prompt => {
+        if (prompt.startsWith("LEXICO_")) return lexicoResponse(prompt);
+        const words = targets.filter(t => prompt.includes(JSON.stringify(t.word))).map(t => t.word);
+        const { exercises } = buildValidSetJson(1, words);
+        return JSON.stringify({ matching: exercises[0], sentence_completion: exercises[1], cloze_test: exercises[3] });
+      },
+    });
+    const answers: Record<string, string> = {};
+    const ids = test.sets.flatMap((set, i) => {
+      const ex = set.exercises[2];
+      if (ex.type !== "lexico_grammar") throw Error("wrong type");
+      return ex.items.flatMap(q => {
+        expect(q.options).toHaveLength(4);
+        expect(q.options.find(o => o.id === q.correct_option_id)?.text).toBe(q.target_word);
+        answers[getQuestionKey(i, 2, ex.type, q.id)] = q.correct_option_id;
+        return q.sourceVocabularyIds;
+      });
+    });
+    expect(ids.sort()).toEqual(targets.flatMap(t => t.sourceVocabularyIds).sort());
+    const result = gradeVocabeeTest(test, answers);
+    expect(result.correctAnswers).toBe(count);
+    expect(result.exerciseSummaries[2].score).toBe(100);
+    expect(result.score).toBe(Math.round(count * 1000 / result.totalQuestions) / 10);
+    expect(validateVocabeeTestJson({...test, schema: "vocabee-test-v1"}).valid).toBe(false);
+  });
+
+  it("regenerates only the ambiguous question", async () => {
+    const words = ["scrutinize","mitigate","faff around"];
+    const { exercises } = buildValidSetJson(1, words);
+    const batches: number[][] = [];
+    await generatePersonalTestWithAI({
+      title: "Repair", targetWords: makeTargets(words),
+      completer: async prompt => {
+        if (prompt.startsWith("LEXICO_WRITE")) batches.push(JSON.parse(prompt.split("\n").at(-1)!).map((q: {id:number}) => q.id));
+        if (prompt.startsWith("LEXICO_")) return lexicoResponse(prompt, batches.length === 1);
+        return JSON.stringify({ matching: exercises[0], sentence_completion: exercises[1], cloze_test: exercises[3] });
+      },
+    });
+    expect(batches).toEqual([[1,2,3], [2]]);
+  });
+
+  it("checks possessive, irregular and inflected forms without dropping particles", () => {
+    expect(matchesTarget("hedged their bets", "hedge one's bets")).toBe(true);
+    expect(matchesTarget("faffing around", "faff around")).toBe(true);
+    expect(matchesTarget("taken aback", "take aback")).toBe(true);
+    expect(matchesTarget("scrutinized", "scrutinize")).toBe(true);
+    expect(matchesTarget("taking off", "take over")).toBe(false);
+  });
+});
+
+describe("v2 malformed generated content", () => {
+  const item = LexicoGrammarItemSchema.parse({
+    ...JSON.parse(lexicoResponse('LEXICO_WRITE\n[{"id":1,"word":"scrutinize"}]')).items[0],
+    target_word: "scrutinize", sourceVocabularyIds: ["record-1"],
+  });
+
+  it("rejects missing or repeated blanks, incorrect keys, and incomplete feedback", () => {
+    for (const patch of [
+      {sentence: "No gap."}, {sentence: "Two ___ and ___."}, {sentence: "Four ____."},
+      {correct_option_id: "B"}, {correct_option_id: "E"}, {sourceVocabularyIds: []},
+      {translation: " "}, {explanation: ""}, {grammar: {...item.grammar, structure:""}},
+      {options: item.options.slice(0,3)},
+    ]) expect(LexicoGrammarItemSchema.safeParse({...item, ...patch}).success).toBe(false);
+  });
+
+  it("rejects duplicate options, missing meanings or absent explanations", () => {
+    for (const patch of [{id:"A"}, {text:" SCRUTINIZE "}, {meaning:""}, {explanation:" "}]) {
+      const options = item.options.map((o, i) => i === 1 ? {...o, ...patch} : o);
+      expect(LexicoGrammarItemSchema.safeParse({...item, options}).success).toBe(false);
+    }
+  });
+
+  it("rejects two questions for one target", () => {
+    const second = {...item, id:2, sentence:"They had to ___ the results."};
+    expect(LexicoGrammarExerciseSchema.safeParse({type:"lexico_grammar",items:[item, second]}).success).toBe(false);
+  });
+});
+
+describe("resuming interrupted generation", () => {
+  const words = ["scrutinize", "mitigate", "put off"];
+  const { exercises } = buildValidSetJson(1, words);
+
+  it.each(["same", "different user", "changed meaning"])("resumes only matching inputs (%s)", async scenario => {
+    const targetWords = makeTargets(words);
+    const retryOwner = "owner-" + scenario;
+    const prompts: string[] = [];
+    let ambiguous = true;
+    const completer: AiTextCompleter = async prompt => {
+      prompts.push(prompt);
+      if (prompt.startsWith("LEXICO_")) return lexicoResponse(prompt, ambiguous);
+      return JSON.stringify({ matching: exercises[0], sentence_completion: exercises[1], cloze_test: exercises[3] });
+    };
+    const options = { title: "Resume", targetWords, completer, retryOwner };
+    await expect(generatePersonalTestWithAI(options)).rejects.toThrow(/mitigate/);
+    prompts.length = 0;
+    ambiguous = false;
+    if (scenario === "different user") options.retryOwner = "other";
+    if (scenario === "changed meaning") targetWords[1].meaning = "làm dịu";
+    const result = await generatePersonalTestWithAI(options);
+    expect(validateVocabeeTestJson(result).valid).toBe(true);
+    const writes = prompts.filter(p => p.startsWith("LEXICO_WRITE"));
+    expect(writes).toHaveLength(1);
+    const ids = JSON.parse(writes[0].split("\n").at(-1)!).map((q: {id:number}) => q.id);
+    expect(ids).toEqual(scenario === "same" ? [2] : [1,2,3]);
+    expect(prompts.length).toBe(scenario === "same" ? 2 : 4);
+    prompts.length = 0;
+    await generatePersonalTestWithAI(options);
+    expect(prompts).toHaveLength(4);
+  });
+});
+
+it("splits truncated batches and retries only malformed reviews", async () => {
+  const words = ["scrutinize","mitigate","put off","faff around"];
+  const { exercises } = buildValidSetJson(1, words);
+  const writes: number[][] = [];
+  let firstReview = true;
+  const result = await generatePersonalTestWithAI({
+    title: "Partial responses", targetWords: makeTargets(words),
+    completer: async prompt => {
+      if (prompt.startsWith("LEXICO_WRITE")) {
+        const ids = JSON.parse(prompt.split("\n").at(-1)!).map((q: {id:number}) => q.id);
+        writes.push(ids);
+        return ids.length > 2 ? '{"items":[' : lexicoResponse(prompt);
+      }
+      if (prompt.startsWith("LEXICO_REVIEW")) {
+        const response = JSON.parse(lexicoResponse(prompt));
+        if (firstReview) response.reviews[1] = { id: 2 };
+        firstReview = false;
+        return JSON.stringify(response);
+      }
+      return JSON.stringify({ matching: exercises[0], sentence_completion: exercises[1], cloze_test: exercises[3] });
+    },
+  });
+  expect(writes).toEqual([[1,2,3,4], [1,2], [2], [3,4]]);
+  expect(validateVocabeeTestJson(result).valid).toBe(true);
 });

@@ -91,6 +91,7 @@ export function TestSessionView({
   initialGrading = null,
 }: TestSessionViewProps) {
   const router = useRouter();
+  const [lexicoPositions, setLexicoPositions] = useState<Record<number, number>>({});
 
   const [attempt, setAttempt] = useState<PersonalTestAttemptRecord>(initialAttempt);
   const [flashcards, setFlashcards] = useState<PersonalTestFlashcardItem[]>(initialFlashcards);
@@ -260,6 +261,7 @@ export function TestSessionView({
     [currentSetFlashcards]
   );
 
+  const legacy = test.content.schema === "vocabee-test-v1";
   const isLastSet = currentSetIndex === test.content.sets.length - 1;
   const isCurrentSetLearnCompleted = Boolean(learnCompletedBySet[currentSetIndex]);
 
@@ -274,8 +276,8 @@ export function TestSessionView({
   );
 
   const isSetUnlocked = useCallback(
-    (setIdx: number) => canUnlockPersonalTestSet(setIdx, learnCompletedBySet, answers),
-    [learnCompletedBySet, answers]
+    (setIdx: number) => !legacy || canUnlockPersonalTestSet(setIdx, learnCompletedBySet, answers),
+    [legacy, learnCompletedBySet, answers]
   );
 
   const currentFlashcardState = useMemo(
@@ -307,12 +309,12 @@ export function TestSessionView({
     return indices;
   }, [test.content, currentSet.exercises.length, currentSetIndex, answers]);
 
-  // Overall progress across sets (each set = 1 Flashcards + 4 exercises + 1 Learn = 6 stages)
-  const totalStagesWeight = test.content.sets.length * 6;
+  const stagesPerSet = legacy ? 6 : 5;
+  const totalStagesWeight = test.content.sets.length * stagesPerSet;
   const overallProgress =
     stage === "flashcards"
       ? Math.round(
-          ((currentSetIndex * 6 +
+          ((currentSetIndex * stagesPerSet +
             (currentSetFlashcards.length > 0
               ? (currentFlashcardState.index + 1) / currentSetFlashcards.length
               : 1)) /
@@ -320,9 +322,9 @@ export function TestSessionView({
             100
         )
       : stage === "learn"
-      ? Math.round(((currentSetIndex * 6 + (isCurrentSetLearnCompleted ? 6 : 5.5)) / totalStagesWeight) * 100)
+      ? Math.round(((currentSetIndex * stagesPerSet + (isCurrentSetLearnCompleted ? 6 : 5.5)) / totalStagesWeight) * 100)
       : Math.round(
-          ((currentSetIndex * 6 + 1 + currentExerciseIndex + 1) / totalStagesWeight) * 100
+          ((currentSetIndex * stagesPerSet + 1 + currentExerciseIndex + 1) / totalStagesWeight) * 100
         );
 
   const currentExerciseQuestionCount =
@@ -550,6 +552,11 @@ export function TestSessionView({
       return;
     }
 
+    if (!legacy) {
+      if (!isLastSet) handleSelectSet(currentSetIndex + 1, true);
+      return;
+    }
+
     // End of current Set (Cloze exercise): transition into temporary /learn stage
     if (currentSetLearnWords.length > 0 && (!isCurrentSetLearnCompleted || isLastSet)) {
       handleSelectLearnStage();
@@ -699,6 +706,7 @@ export function TestSessionView({
           // Ignore storage errors
         }
         setAttempt(res.attempt);
+        setLexicoPositions({});
         setAnswers({});
         setCheckedMap({});
         setCurrentSetIndex(0);
@@ -742,6 +750,7 @@ export function TestSessionView({
     >
       {/* Test Progress & 6-Stage Sticky Header */}
       <TestProgress
+        legacy={legacy}
         testTitle={test.title}
         totalSets={test.total_sets}
         currentSetIndex={currentSetIndex}
@@ -756,7 +765,7 @@ export function TestSessionView({
         onModeToggle={(m) => setMode(m)}
         onSelectFlashcards={handleSelectFlashcardsStage}
         onSelectExercise={(exIdx) => handleNavigateToExercise(currentSetIndex, exIdx)}
-        onSelectLearn={handleSelectLearnStage}
+        onSelectLearn={legacy ? handleSelectLearnStage : undefined}
         onSelectSet={(sIdx) => handleSelectSet(sIdx)}
         learnCompleted={isCurrentSetLearnCompleted}
         learnCompletedBySet={learnCompletedBySet}
@@ -908,7 +917,7 @@ export function TestSessionView({
                 id: `personal_test_${test.id}_${attempt.id}_set_${currentSetIndex}`,
                 title: `Kiểm tra từ vựng — ${currentSet.label}`,
               }}
-              subtitle={`Bộ tạm thời (${currentSetLearnWords.length} từ) • Chế độ /learn`}
+              subtitle={`Bộ tạm thời (${currentSetLearnWords.length} từ), chế độ /learn`}
               summaryTitle={`Hoàn thành kiểm tra ${currentSet.label}!`}
               disablePerAnswerSrsSave={true}
               skipExitConfirm={true}
@@ -962,6 +971,8 @@ export function TestSessionView({
           )
         ) : (
           <ExerciseRenderer
+            lexicoPosition={lexicoPositions[currentSetIndex]}
+            onLexicoPosition={index => setLexicoPositions(prev => ({ ...prev, [currentSetIndex]: index }))}
             exercise={currentExercise}
             setIndex={currentSetIndex}
             exerciseIndex={currentExerciseIndex}
@@ -1001,7 +1012,7 @@ export function TestSessionView({
 
             {/* Middle: Check answer (in Practice Mode) or status */}
             <div className="flex items-center gap-2">
-              {mode === "practice" && !isCurrentChecked && (
+              {mode === "practice" && currentExercise.type !== "lexico_grammar" && !isCurrentChecked && (
                 <Button
                   type="button"
                   variant="default"
@@ -1024,7 +1035,7 @@ export function TestSessionView({
             </div>
 
             {/* Next or Submit Button */}
-            {allSetsLearnCompleted && isLastExercise ? (
+            {(!legacy || allSetsLearnCompleted) && isLastExercise ? (
               <Button
                 type="button"
                 variant="default"
@@ -1042,14 +1053,15 @@ export function TestSessionView({
                 variant="default"
                 size="sm"
                 onClick={handleNext}
+                disabled={currentExercise.type === "lexico_grammar" && !isCurrentExerciseFullyAnswered}
                 className="cursor-pointer gap-1.5 text-xs h-9 font-semibold shadow-xs"
               >
                 <span>
                   {currentExerciseIndex === 3
-                    ? isCurrentSetLearnCompleted && !isLastSet
+                    ? (!legacy || isCurrentSetLearnCompleted) && !isLastSet
                       ? `Sang Set ${currentSetIndex + 2}`
                       : "Kiểm tra từ vựng (/learn)"
-                    : "Tiếp theo"}
+                    : currentExercise.type === "lexico_grammar" ? "Sang Cloze Test" : "Tiếp theo"}
                 </span>
                 <ArrowRight className="h-4 w-4" />
               </Button>

@@ -155,6 +155,7 @@ export async function POST(request: Request) {
     const generatedTest = await generatePersonalTestWithAI({
       title: resolvedTitle,
       targetWords: deduplicatedWords,
+      retryOwner: user.id,
       signal: request.signal,
     });
 

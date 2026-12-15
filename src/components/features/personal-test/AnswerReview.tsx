@@ -13,6 +13,7 @@ interface AnswerReviewProps {
 const TYPE_BADGES: Record<ExerciseType, string> = {
   matching: "Matching",
   sentence_completion: "Sentence",
+  lexico_grammar: "Lexico-Grammar",
   synonyms_matching: "Synonyms",
   cloze_test: "Cloze",
 };

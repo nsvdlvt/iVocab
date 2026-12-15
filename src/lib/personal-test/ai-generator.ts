@@ -1,3 +1,4 @@
+import { generateLexico } from "./lexico-generator";
 import { executeChatCompletionWithFallback } from "@/lib/ai/cloudflare";
 import { AIResponseError, AIValidationError } from "@/lib/ai/errors";
 import type {
@@ -25,7 +26,6 @@ import {
   ClozeTestExerciseSchema,
   MatchingExerciseSchema,
   SentenceCompletionExerciseSchema,
-  SynonymsMatchingExerciseSchema,
 } from "./vocabee-test-schema";
 
 export type AiTextCompleter = (
@@ -48,10 +48,13 @@ const defaultAiCompleter: AiTextCompleter = async (prompt, signal) => {
     ],
     feature: "quiz",
     temperature: 0.2,
-    maxTokens: 2800,
+    maxTokens: prompt.startsWith("LEXICO_WRITE") ? 6400 : 4096,
     signal,
   });
 
+  if (result.completion.choices?.[0]?.finish_reason === "length") {
+    throw new AIResponseError("AI trả về JSON chưa hoàn chỉnh.");
+  }
   const text = result.completion.choices?.[0]?.message?.content ?? "";
   if (!text.trim()) {
     throw new AIResponseError("AI không trả về nội dung.");
@@ -66,18 +69,31 @@ export function extractJsonObjectFromText(rawText: string): unknown {
   let cleaned = rawText.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
   cleaned = cleaned.replace(/```(?:json)?\s*([\s\S]*?)\s*```/gi, "$1").trim();
 
-  try {
-    return JSON.parse(cleaned);
-  } catch {
-    const start = cleaned.indexOf("{");
-    const end = cleaned.lastIndexOf("}");
-    if (start !== -1 && end !== -1 && end > start) {
+  const tryParse = (candidate: string): { ok: true; value: unknown } | { ok: false } => {
+    try {
+      return { ok: true, value: JSON.parse(candidate) };
+    } catch {
+      // Remove trailing commas before } or ] which LLMs occasionally emit
+      const withoutTrailingCommas = candidate.replace(/,\s*([}\]])/g, "$1");
       try {
-        return JSON.parse(cleaned.slice(start, end + 1));
-      } catch {}
+        return { ok: true, value: JSON.parse(withoutTrailingCommas) };
+      } catch {
+        return { ok: false };
+      }
     }
-    throw new AIResponseError("Phản hồi từ AI không đúng định dạng JSON hợp lệ.");
+  };
+
+  const direct = tryParse(cleaned);
+  if (direct.ok) return direct.value;
+
+  const start = cleaned.indexOf("{");
+  const end = cleaned.lastIndexOf("}");
+  if (start !== -1 && end !== -1 && end > start) {
+    const sliced = tryParse(cleaned.slice(start, end + 1));
+    if (sliced.ok) return sliced.value;
   }
+
+  throw new AIResponseError("Phản hồi từ AI không đúng định dạng JSON hợp lệ.");
 }
 
 /**
@@ -172,7 +188,6 @@ function buildVocabularyContextLines(words: DeduplicatedTargetWord[]): string {
 interface ExerciseWordPlan {
   matchingWords: DeduplicatedTargetWord[];
   sentenceWords: DeduplicatedTargetWord[];
-  synonymsPool: DeduplicatedTargetWord[];
   clozeWords: DeduplicatedTargetWord[];
 }
 
@@ -182,7 +197,6 @@ function planExerciseWordAssignments(words: DeduplicatedTargetWord[]): ExerciseW
     return {
       matchingWords: words,
       sentenceWords: words,
-      synonymsPool: words,
       clozeWords: words.slice(0, Math.min(10, n)),
     };
   }
@@ -201,7 +215,6 @@ function planExerciseWordAssignments(words: DeduplicatedTargetWord[]): ExerciseW
   return {
     matchingWords,
     sentenceWords,
-    synonymsPool: words,
     clozeWords,
   };
 }
@@ -213,9 +226,8 @@ function buildPartAPrompt(
   plan: ExerciseWordPlan
 ): string {
   const matchingList = JSON.stringify(plan.matchingWords.map((w) => w.word));
-  const synonymsMax = Math.min(12, allSetWords.length);
 
-  return `Generate Part A (Matching + Synonyms Matching) for Set ${setIndex + 1} of ${totalSets} in strict JSON format.
+  return `Generate Part A (Matching) for Set ${setIndex + 1} of ${totalSets} in strict JSON format.
 
 TARGET VOCABULARY:
 ${buildVocabularyContextLines(allSetWords)}
@@ -228,19 +240,12 @@ RETURN ONLY THIS RAW JSON OBJECT (no markdown fences, no commentary):
     "items": [
       { "id": 1, "word": "...", "definition": "Concise unambiguous English definition", "explanation": "Giải thích ngắn gọn (1 câu) bằng tiếng Việt" }
     ]
-  },
-  "synonyms_matching": {
-    "type": "synonyms_matching",
-    "items": [
-      { "id": 1, "word": "...", "synonyms": ["syn1", "syn2"], "explanation": "Giải thích sắc thái ngắn gọn (1 câu) bằng tiếng Việt" }
-    ]
   }
 }
 
 RULES:
 - "matching.items": Create EXACTLY 1 item for EACH word in ${matchingList} (${plan.matchingWords.length} items, sequential id 1..${plan.matchingWords.length}).
 - In "matching", "definition" MUST be concise English and MUST NOT contain the target word or its obvious root/inflection.
-- "synonyms_matching.items": Pick up to ${synonymsMax} words from the list above that have accurate English synonyms (at least 1 item; exclude words lacking natural synonyms). Each item has 1 or 2 accurate English synonyms (never equal to the word itself).
 - ALL "explanation" fields MUST be concise Vietnamese (1 sentence).
 - Do NOT invent any word outside the provided list. Do NOT include any extra keys.`;
 }
@@ -436,10 +441,9 @@ function normalizeClozeExercise(
 function extractPartACandidate(raw: unknown): {
   label: string;
   matching: unknown;
-  synonyms_matching: unknown;
 } {
   if (!raw || typeof raw !== "object") {
-    return { label: "Vocabulary Practice", matching: null, synonyms_matching: null };
+    return { label: "Vocabulary Practice", matching: null };
   }
   let obj = raw as Record<string, unknown>;
   if (Array.isArray(obj.sets) && obj.sets[0] && typeof obj.sets[0] === "object") {
@@ -451,17 +455,15 @@ function extractPartACandidate(raw: unknown): {
       : "Vocabulary Practice";
 
   let matching = obj.matching;
-  let synonyms = obj.synonyms_matching;
   if (Array.isArray(obj.exercises)) {
     for (const ex of obj.exercises) {
       if (ex && typeof ex === "object") {
         const rec = ex as Record<string, unknown>;
         if (rec.type === "matching" && !matching) matching = rec;
-        if (rec.type === "synonyms_matching" && !synonyms) synonyms = rec;
       }
     }
   }
-  return { label, matching, synonyms_matching: synonyms };
+  return { label, matching };
 }
 
 function extractPartBCandidate(raw: unknown): {
@@ -491,7 +493,6 @@ function extractPartBCandidate(raw: unknown): {
 
 function validatePartA(
   matching: MatchingExercise | null,
-  synonyms: SynonymsMatchingExercise | null,
   expectedTargetWords: string[],
   requiredMatchingWords: string[]
 ): ValidationErrorItem[] {
@@ -532,23 +533,6 @@ function validatePartA(
     }
   }
 
-  const sSchema = SynonymsMatchingExerciseSchema.safeParse(synonyms);
-  if (!sSchema.success) {
-    errors.push({
-      path: "synonyms_matching",
-      message: sSchema.error.issues[0]?.message || "Bài tập Synonyms Matching không hợp lệ.",
-    });
-  } else {
-    sSchema.data.items.forEach((item, idx) => {
-      const target = resolveAnswerToTargetWord(item.word, expectedTargetWords);
-      if (!target || normalizeTargetToken(item.word) !== normalizeTargetToken(target)) {
-        errors.push({
-          path: `synonyms_matching.items[${idx}].word`,
-          message: `Từ "${item.word}" không thuộc danh sách từ được chọn.`,
-        });
-      }
-    });
-  }
 
   return errors;
 }
@@ -700,37 +684,46 @@ async function generatePartAWithRepair(
 ): Promise<{
   label: string;
   matching: MatchingExercise;
-  synonyms_matching: SynonymsMatchingExercise;
 }> {
   const targetList = allSetWords.map((w) => w.word);
   const requiredMatching = plan.matchingWords.map((w) => w.word);
   let prompt = buildPartAPrompt(setIndex, totalSets, allSetWords, plan);
+  const basePrompt = prompt;
   let lastErrors: ValidationErrorItem[] = [];
 
   for (let attempt = 1; attempt <= 3; attempt++) {
-    const raw = await completer(prompt, signal);
-    const parsed = extractJsonObjectFromText(raw);
+    let parsed: unknown;
+    try {
+      const raw = await completer(prompt, signal);
+      parsed = extractJsonObjectFromText(raw);
+    } catch (err) {
+      if (err instanceof AIResponseError && attempt < 3) {
+        prompt = `${basePrompt}\n\nCRITICAL: Your previous response was NOT valid JSON (${err.message}). Return ONLY a single valid raw JSON object with double-quoted keys/strings, no trailing commas, no markdown code fences, and no extra text.`;
+        continue;
+      }
+      throw err;
+    }
+
     const extracted = extractPartACandidate(parsed);
     const matching = normalizeMatchingExercise(extracted.matching, targetList);
-    const synonyms = normalizeSynonymsExercise(extracted.synonyms_matching, targetList);
-    const errors = validatePartA(matching, synonyms, targetList, requiredMatching);
+    const errors = validatePartA(matching, targetList, requiredMatching);
 
-    if (errors.length === 0 && matching && synonyms) {
-      return { label: extracted.label, matching, synonyms_matching: synonyms };
+    if (errors.length === 0 && matching) {
+      return { label: extracted.label, matching };
     }
     lastErrors = errors;
     if (attempt < 3) {
       prompt = buildTargetedRepairPrompt(
         "Part A",
         targetList,
-        { label: extracted.label, matching, synonyms_matching: synonyms },
+        { label: extracted.label, matching },
         errors
       );
     }
   }
 
   throw new AIValidationError(
-    `AI không thể tạo phần Matching/Synonyms hợp lệ cho Set ${setIndex + 1}: ${lastErrors
+    `AI không thể tạo phần Matching hợp lệ cho Set ${setIndex + 1}: ${lastErrors
       .slice(0, 2)
       .map((e) => e.message)
       .join("; ")}`
@@ -751,11 +744,22 @@ async function generatePartBWithRepair(
   const targetList = allSetWords.map((w) => w.word);
   const requiredSentence = plan.sentenceWords.map((w) => w.word);
   let prompt = buildPartBPrompt(setIndex, totalSets, allSetWords, plan);
+  const basePrompt = prompt;
   let lastErrors: ValidationErrorItem[] = [];
 
   for (let attempt = 1; attempt <= 3; attempt++) {
-    const raw = await completer(prompt, signal);
-    const parsed = extractJsonObjectFromText(raw);
+    let parsed: unknown;
+    try {
+      const raw = await completer(prompt, signal);
+      parsed = extractJsonObjectFromText(raw);
+    } catch (err) {
+      if (err instanceof AIResponseError && attempt < 3) {
+        prompt = `${basePrompt}\n\nCRITICAL: Your previous response was NOT valid JSON (${err.message}). Return ONLY a single valid raw JSON object with double-quoted keys/strings, no trailing commas, no markdown code fences, and no extra text.`;
+        continue;
+      }
+      throw err;
+    }
+
     const extracted = extractPartBCandidate(parsed);
     const sentence = normalizeSentenceExercise(extracted.sentence_completion, targetList);
     const cloze = normalizeClozeExercise(extracted.cloze_test, targetList);
@@ -830,7 +834,41 @@ export function normalizeSetCandidate(
   };
 }
 
+interface SetDraft {
+  partA?: Awaited<ReturnType<typeof generatePartAWithRepair>>;
+  partB?: Awaited<ReturnType<typeof generatePartBWithRepair>>;
+  accepted: Map<number, import("@/types/vocabee-test").LexicoGrammarItem>;
+}
+
+// Only incomplete jobs are resumable. Never reuse answers from a completed test.
+const drafts = new Map<string, {
+  fingerprint: string;
+  sets: SetDraft[];
+  expires: number;
+}>();
+
+function takeDraft(owner: string | undefined, fingerprint: string): SetDraft[] {
+  if (!owner) return [];
+  const job = drafts.get(owner);
+  drafts.delete(owner);
+  return job && job.expires > Date.now() && job.fingerprint === fingerprint ? job.sets : [];
+}
+
+function saveDraft(owner: string, fingerprint: string, sets: SetDraft[]) {
+  const now = Date.now();
+  for (const [key, job] of drafts) if (job.expires <= now) drafts.delete(key);
+  const oldest = drafts.keys().next().value;
+  if (oldest && drafts.size >= 20) drafts.delete(oldest);
+  const job = { fingerprint, sets, expires: now + 600_000 };
+  drafts.set(owner, job);
+  const timer = setTimeout(() => {
+    if (drafts.get(owner) === job) drafts.delete(owner);
+  }, 600_000);
+  timer.unref?.();
+}
+
 async function generateAndValidateSingleSet(
+  draft: SetDraft,
   setIndex: number,
   totalSets: number,
   words: DeduplicatedTargetWord[],
@@ -840,10 +878,20 @@ async function generateAndValidateSingleSet(
   const targetWordStrings = words.map((w) => w.word);
   const plan = planExerciseWordAssignments(words);
 
-  const [partA, partB] = await Promise.all([
-    generatePartAWithRepair(setIndex, totalSets, words, plan, completer, signal),
-    generatePartBWithRepair(setIndex, totalSets, words, plan, completer, signal),
+  // Wait for sibling tasks before releasing the generation slot and saving partial work.
+  const [a, lexicoResult, b] = await Promise.allSettled([
+    draft.partA ?? generatePartAWithRepair(setIndex, totalSets, words, plan, completer, signal),
+    generateLexico(words, setIndex, completer, extractJsonObjectFromText, signal, draft.accepted),
+    draft.partB ?? generatePartBWithRepair(setIndex, totalSets, words, plan, completer, signal),
   ]);
+  if (a.status === "fulfilled") draft.partA = a.value;
+  if (b.status === "fulfilled") draft.partB = b.value;
+  if (a.status === "rejected") throw a.reason;
+  if (b.status === "rejected") throw b.reason;
+  if (lexicoResult.status === "rejected") throw lexicoResult.reason;
+  const partA = a.value;
+  const partB = b.value;
+  const lexico = lexicoResult.value;
 
   const assembledSet: VocabeeTestSet = {
     id: `set-${setIndex + 1}`,
@@ -852,7 +900,7 @@ async function generateAndValidateSingleSet(
     exercises: [
       partA.matching,
       partB.sentence_completion,
-      partA.synonyms_matching,
+      lexico,
       partB.cloze_test,
     ],
   };
@@ -881,10 +929,11 @@ export interface GeneratePersonalTestOptions {
   targetWords: DeduplicatedTargetWord[];
   signal?: AbortSignal;
   completer?: AiTextCompleter;
+  retryOwner?: string;
 }
 
 /**
- * Generates a complete, strictly validated `vocabee-test-v1` test from deduplicated user-selected words.
+ * Generates a complete, strictly validated `vocabee-test-v2` test from deduplicated user-selected words.
  */
 export async function generatePersonalTestWithAI(
   options: GeneratePersonalTestOptions
@@ -901,19 +950,27 @@ export async function generatePersonalTestWithAI(
   const totalSets = wordBuckets.length;
 
   const generatedSets: VocabeeTestSet[] = [];
+  const fingerprint = JSON.stringify(wordBuckets);
+  const sets = takeDraft(options.retryOwner, fingerprint);
   for (let i = 0; i < totalSets; i++) {
-    const generatedSet = await generateAndValidateSingleSet(
-      i,
-      totalSets,
-      wordBuckets[i],
-      completer,
-      signal
-    );
-    generatedSets.push(generatedSet);
+    const draft = sets[i] ??= { accepted: new Map() };
+    try {
+      signal?.throwIfAborted();
+      generatedSets.push(await generateAndValidateSingleSet(
+        draft, i, totalSets, wordBuckets[i], completer, signal
+      ));
+    } catch (error) {
+      // A fully assembled set that failed semantic validation must be rebuilt.
+      if (draft.partA && draft.partB && draft.accepted.size === wordBuckets[i].length) {
+        sets[i] = { accepted: new Map() };
+      }
+      if (options.retryOwner) saveDraft(options.retryOwner, fingerprint, sets);
+      throw error;
+    }
   }
 
   const assembledTest: VocabeeTest = {
-    schema: "vocabee-test-v1",
+    schema: "vocabee-test-v2",
     title: title.trim(),
     total_words: targetWords.length,
     total_sets: generatedSets.length,

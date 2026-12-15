@@ -1,3 +1,5 @@
+import { generatePersonalTestWithAI } from "@/lib/personal-test/ai-generator";
+import { deduplicateSelectedVocabulary } from "@/lib/personal-test/vocabulary-selection";
 // src/lib/ai/agent/tools/phase3-intelligence.ts
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
@@ -529,69 +531,10 @@ export async function handlePrepareSavePersonalTest(
     };
   }
 
-  const wordBank = selected.map((w) => w.word);
-  const matchingItems = selected.map((w, idx) => ({
-    id: idx + 1,
-    word: w.word,
-    definition: w.meaning,
-    explanation: `"${w.word}" có nghĩa là "${w.meaning}".`,
-  }));
-
-  const sentenceItems = selected.map((w, idx) => ({
-    id: idx + 1,
-    sentence:
-      w.example && new RegExp(`\\b${escapeRegExp(w.word)}\\b`, "i").test(w.example)
-        ? w.example.replace(new RegExp(`\\b${escapeRegExp(w.word)}\\b`, "gi"), "______")
-        : `Fill in the word that means "${w.meaning}": ______`,
-    answer: w.word,
-    explanation: `"${w.word}" mang nghĩa "${w.meaning}".`,
-  }));
-
-  const synonymsItems = selected.map((w, idx) => ({
-    id: idx + 1,
-    word: w.word,
-    synonyms: w.synonyms && w.synonyms.length > 0 ? w.synonyms.slice(0, 2) : [w.meaning],
-    explanation:
-      w.synonyms && w.synonyms.length > 0
-        ? `Từ đồng nghĩa của "${w.word}": ${w.synonyms.slice(0, 2).join(", ")}.`
-        : `"${w.word}" có nghĩa tương ứng "${w.meaning}".`,
-  }));
-
-  const clozePassage = selected
-    .map((w, idx) => `(${idx + 1}) ______ [${w.meaning}]`)
-    .join(" — ");
-
-  const clozeAnswers = selected.map((w, idx) => ({
-    id: idx + 1,
-    answer: w.word,
-    explanation: `Vị trí (${idx + 1}) là "${w.word}" (${w.meaning}).`,
-  }));
-
-  const testCandidate = {
-    schema: "vocabee-test-v1" as const,
-    title: parsed.data.title,
-    total_words: selected.length,
-    total_sets: 1,
-    sets: [
-      {
-        id: "set_1",
-        label: parsed.data.title,
-        words: wordBank,
-        exercises: [
-          { type: "matching" as const, items: matchingItems },
-          { type: "sentence_completion" as const, word_bank: wordBank, items: sentenceItems },
-          { type: "synonyms_matching" as const, items: synonymsItems },
-          {
-            type: "cloze_test" as const,
-            word_bank: wordBank,
-            passage: clozePassage,
-            answers: clozeAnswers,
-          },
-        ],
-      },
-    ],
-  };
-
+  const targetWords = deduplicateSelectedVocabulary(selected.map(w => ({
+    ...w, set_title: "", set_color: null,
+  })));
+  const testCandidate = await generatePersonalTestWithAI({ title: parsed.data.title, targetWords });
   const validated = VocabeeTestSchema.safeParse(testCandidate);
   if (!validated.success) {
     return {
@@ -605,10 +548,10 @@ export async function handlePrepareSavePersonalTest(
     userId,
     action: "save_personal_test",
     title: "Xác nhận lưu bài kiểm tra cá nhân",
-    description: `Lưu bài kiểm tra "${parsed.data.title}" gồm ${selected.length} từ vựng và 4 dạng bài tập.`,
+    description: `Lưu bài kiểm tra "${parsed.data.title}" gồm ${targetWords.length} từ vựng và 4 dạng bài tập.`,
     targetName: parsed.data.title,
     affectedCount: 1,
-    affectedSummary: `1 bài kiểm tra (${selected.length} từ, 4 phần bài tập)`,
+    affectedSummary: `1 bài kiểm tra (${targetWords.length} từ, 4 phần bài tập)`,
     consequences: [
       "Bài kiểm tra sẽ được lưu vào mục Personal Test để bạn làm bài và chấm điểm.",
       "Điểm SRS hiện tại không thay đổi cho tới khi bạn làm bài.",
@@ -626,16 +569,16 @@ export async function handlePrepareSavePersonalTest(
     targetIds: selected.map((w) => w.id),
     affectedCount: 1,
     status: "pending",
-    summary: `Pending save personal test "${parsed.data.title}" (${selected.length} words)`,
+    summary: `Pending save personal test "${parsed.data.title}" (${targetWords.length} words)`,
   });
 
   return {
     data: {
       requiresConfirmation: true,
       actionId: confirmation.actionId,
-      wordCount: selected.length,
+      wordCount: targetWords.length,
     },
-    summary: `Đã chuẩn bị bài kiểm tra "${parsed.data.title}" (${selected.length} từ). Chờ người dùng xác nhận lưu.`,
+    summary: `Đã chuẩn bị bài kiểm tra "${parsed.data.title}" (${targetWords.length} từ). Chờ người dùng xác nhận lưu.`,
     confirmations: [confirmation],
   };
 }

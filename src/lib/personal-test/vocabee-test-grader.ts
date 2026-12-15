@@ -47,6 +47,7 @@ export function checkSingleAnswer(
   correctAnswer: string | string[]
 ): boolean {
   if (!userAnswer) return false;
+  if (exerciseType === "lexico_grammar") return userAnswer === correctAnswer;
   const normUser = normalizeAnswer(userAnswer);
 
   if (Array.isArray(correctAnswer)) {
@@ -89,7 +90,7 @@ export function gradeVocabeeTest(
   const exerciseTypes: ExerciseType[] = [
     "matching",
     "sentence_completion",
-    "synonyms_matching",
+    testContent.schema === "vocabee-test-v2" ? "lexico_grammar" : "synonyms_matching",
     "cloze_test",
   ];
   exerciseTypes.forEach((t) => {
@@ -161,6 +162,27 @@ export function gradeVocabeeTest(
             explanation: item.explanation,
           });
         });
+      } else if (exercise.type === "lexico_grammar") {
+        for (const q of exercise.items) {
+          const questionKey = getQuestionKey(setIndex, exerciseIndex, exercise.type, q.id);
+          const selected = q.options.find(o => o.id === userAnswers[questionKey]);
+          const correct = q.options.find(o => o.id === q.correct_option_id)!;
+          const isCorrect = selected?.id === correct.id;
+          setStat.total++;
+          exStat.total++;
+          if (isCorrect) {
+            setStat.correct++;
+            exStat.correct++;
+          }
+          questionResults.push({
+            questionKey, setIndex, setLabel: set.label, exerciseType: exercise.type,
+            itemId: q.id, prompt: q.sentence, targetWord: q.target_word,
+            grammarTopic: q.grammar?.name, userAnswer: selected?.text ?? "",
+            correctAnswer: correct.text, isCorrect,
+            explanation: [q.translation, q.explanation, !isCorrect && selected?.explanation,
+              q.grammar?.explanation, ...q.usage_notes].filter(Boolean).join(" "),
+          });
+        }
       } else if (exercise.type === "synonyms_matching") {
         exercise.items.forEach((item) => {
           const key = getQuestionKey(setIndex, exerciseIndex, "synonyms_matching", item.id);
@@ -236,6 +258,7 @@ export function gradeVocabeeTest(
   const EXERCISE_DISPLAY_NAMES: Record<ExerciseType, string> = {
     matching: "Matching (Nối từ)",
     sentence_completion: "Sentence Completion (Hoàn thành câu)",
+    lexico_grammar: "Lexico-Grammar",
     synonyms_matching: "Synonyms Matching (Nối từ đồng nghĩa)",
     cloze_test: "Cloze Test (Điền đoạn văn)",
   };

@@ -12,6 +12,7 @@ export const ROUTES = {
   VOCABULARY_MANAGEMENT: "/u/vocabulary-management",
   VOCABULARY_DETAIL: (setId: string) => `/u/vocabulary/${setId}`,
   VOCABULARY_LEARN: (setId: string) => `/u/vocabulary/${setId}/learn`,
+  VOCABULARY_COMPREHENSIVE: (setId: string) => `/u/vocabulary/${setId}/comprehensive`,
   SHARE_VOCABULARY_DETAIL: (setId: string) => `/share/${setId}`,
   REVIEW: "/u/review",
   QUIZ: "/u/quiz",
@@ -30,4 +31,4 @@ export const ROUTES = {
 } as const;
 
 export type AppRoutes =
-  typeof ROUTES[keyof Omit<typeof ROUTES, "VOCABULARY_DETAIL" | "VOCABULARY_LEARN" | "SHARE_VOCABULARY_DETAIL" | "AI_QUIZ" | "SPEAKING" | "PERSONAL_TEST_TAKE" | "PERSONAL_TEST_RESULT">] | string;
+  typeof ROUTES[keyof Omit<typeof ROUTES, "VOCABULARY_DETAIL" | "VOCABULARY_LEARN" | "VOCABULARY_COMPREHENSIVE" | "SHARE_VOCABULARY_DETAIL" | "AI_QUIZ" | "SPEAKING" | "PERSONAL_TEST_TAKE" | "PERSONAL_TEST_RESULT">] | string;

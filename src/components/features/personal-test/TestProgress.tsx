@@ -9,6 +9,7 @@ import { PersonalTestStage, TestMode } from "@/types/vocabee-test";
 import { cn } from "@/lib/utils";
 
 interface TestProgressProps {
+  legacy?: boolean;
   testTitle: string;
   totalSets: number;
   currentSetIndex: number;
@@ -33,12 +34,15 @@ interface TestProgressProps {
   totalQuestions: number;
   flashcardReviewedCount?: number;
   flashcardTotalCount?: number;
+  exercisesReady?: boolean;
+  generationStatusSlot?: React.ReactNode;
   onHeightChange?: (height: number) => void;
 }
 
-const EXERCISE_NAMES = ["Matching", "Sentence", "Synonyms", "Cloze"] as const;
+const EXERCISE_NAMES = ["Matching", "Sentence", "Lexico-Grammar", "Cloze"] as const;
 
 export function TestProgress({
+  legacy = false,
   testTitle,
   totalSets,
   currentSetIndex,
@@ -63,6 +67,8 @@ export function TestProgress({
   totalQuestions,
   flashcardReviewedCount = 0,
   flashcardTotalCount = 0,
+  exercisesReady = true,
+  generationStatusSlot,
   onHeightChange,
 }: TestProgressProps) {
   const containerRef = React.useRef<HTMLDivElement>(null);
@@ -146,6 +152,7 @@ export function TestProgress({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {generationStatusSlot}
             {/* Mode Selector */}
             <div className="flex items-center rounded-lg border border-border/80 p-0.5 bg-muted/30 text-xs">
               <button
@@ -216,21 +223,25 @@ export function TestProgress({
               <span>Flashcards</span>
             </button>
 
-            {/* Stages 2-5: Matching, Sentence, Synonyms, Cloze */}
+            {/* Stages 2-5: Matching, Sentence, Lexico-Grammar, Cloze */}
             {EXERCISE_NAMES.map((name, idx) => {
               const isCurrent =
                 !isResultsStage && stage === "exercise" && idx === currentExerciseIndex;
               const isCompleted = isResultsStage || completedSet.has(idx);
+              const isDisabled = isResultsStage || !exercisesReady;
 
               return (
                 <button
                   key={name}
                   type="button"
                   onClick={() => onSelectExercise(idx)}
-                  disabled={isResultsStage}
+                  disabled={isDisabled}
+                  title={!exercisesReady ? "Đang tạo bài tập AI..." : undefined}
                   className={cn(
                     "flex shrink-0 items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap transition-all",
-                    !isResultsStage ? "cursor-pointer" : "cursor-default",
+                    !isDisabled
+                      ? "cursor-pointer"
+                      : "cursor-not-allowed opacity-60",
                     isCurrent
                       ? "bg-primary/10 text-primary font-bold border border-primary/30"
                       : isCompleted
@@ -245,7 +256,7 @@ export function TestProgress({
                       {idx + 2}
                     </span>
                   )}
-                  <span>{name}</span>
+                  <span>{legacy && idx === 2 ? "Synonyms" : name}</span>
                 </button>
               );
             })}

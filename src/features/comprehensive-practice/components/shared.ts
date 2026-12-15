@@ -1,0 +1,10 @@
+export { PersonalTestFlashcards as FlashcardStage } from "@/components/features/personal-test/PersonalTestFlashcards";
+export { MatchingExercise } from "@/components/features/personal-test/exercises/MatchingExercise";
+export { SentenceCompletionExercise } from "@/components/features/personal-test/exercises/SentenceCompletionExercise";
+export { SynonymsMatchingExercise } from "@/components/features/personal-test/exercises/SynonymsMatchingExercise";
+export { ClozeTestExercise } from "@/components/features/personal-test/exercises/ClozeTestExercise";
+export { WordBankBar as StickyWordBank } from "@/components/features/personal-test/exercises/WordBankBar";
+export { ExerciseRenderer } from "@/components/features/personal-test/ExerciseRenderer";
+export { TestProgress as PracticeNavigation } from "@/components/features/personal-test/TestProgress";
+export { TestResult as PracticeResults } from "@/components/features/personal-test/TestResult";
+export { AnswerReview } from "@/components/features/personal-test/AnswerReview";

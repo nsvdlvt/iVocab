@@ -2,12 +2,15 @@
 
 import React from "react";
 import { VocabeeExercise, TestMode } from "@/types/vocabee-test";
+import { LexicoGrammarExercise } from "./exercises/LexicoGrammarExercise";
 import { MatchingExercise } from "./exercises/MatchingExercise";
 import { SentenceCompletionExercise } from "./exercises/SentenceCompletionExercise";
 import { SynonymsMatchingExercise } from "./exercises/SynonymsMatchingExercise";
 import { ClozeTestExercise } from "./exercises/ClozeTestExercise";
 
 interface ExerciseRendererProps {
+  lexicoPosition?: number;
+  onLexicoPosition?: (index: number) => void;
   exercise: VocabeeExercise;
   setIndex: number;
   exerciseIndex: number;
@@ -18,6 +21,8 @@ interface ExerciseRendererProps {
 }
 
 export function ExerciseRenderer({
+  lexicoPosition,
+  onLexicoPosition,
   exercise,
   setIndex,
   exerciseIndex,
@@ -56,6 +61,10 @@ export function ExerciseRenderer({
           isChecked={isChecked}
         />
       );
+
+    case "lexico_grammar":
+      return <LexicoGrammarExercise initialPosition={lexicoPosition} onPosition={onLexicoPosition} key={instanceKey} exercise={exercise} setIndex={setIndex}
+        exerciseIndex={exerciseIndex} userAnswers={userAnswers} onAnswerChange={onAnswerChange} />;
 
     case "synonyms_matching":
       return (

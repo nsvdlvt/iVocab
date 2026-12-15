@@ -1,8 +1,12 @@
 export type ExerciseType =
   | "matching"
   | "sentence_completion"
+  | "lexico_grammar"
   | "synonyms_matching"
   | "cloze_test";
+
+export type LexicoGrammarExercise = import("zod").infer<typeof import("@/lib/personal-test/vocabee-test-schema").LexicoGrammarExerciseSchema>;
+export type LexicoGrammarItem = LexicoGrammarExercise["items"][number];
 
 export interface MatchingItem {
   id: number;
@@ -57,6 +61,7 @@ export interface ClozeTestExercise {
 export type VocabeeExercise =
   | MatchingExercise
   | SentenceCompletionExercise
+  | LexicoGrammarExercise
   | SynonymsMatchingExercise
   | ClozeTestExercise;
 
@@ -68,7 +73,7 @@ export interface VocabeeTestSet {
 }
 
 export interface VocabeeTest {
-  schema: "vocabee-test-v1";
+  schema: "vocabee-test-v1" | "vocabee-test-v2";
   title: string;
   total_words: number;
   total_sets: number;
@@ -107,6 +112,8 @@ export type TestMode = "practice" | "test";
 export type AttemptStatus = "in_progress" | "completed" | "abandoned";
 
 export interface GradedQuestionResult {
+  targetWord?: string;
+  grammarTopic?: string;
   questionKey: string;
   setIndex: number;
   setLabel: string;

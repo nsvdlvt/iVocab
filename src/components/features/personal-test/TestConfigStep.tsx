@@ -56,9 +56,9 @@ const FIXED_EXERCISE_TYPES = [
   },
   {
     order: 3,
-    key: "synonyms_matching",
-    name: "Synonyms Matching (Nối từ đồng nghĩa)",
-    description: "Ghép từ vựng với 1–2 từ đồng nghĩa chính xác kèm giải thích sắc thái.",
+    key: "lexico_grammar",
+    name: "Lexico-Grammar (Từ vựng và ngữ pháp)",
+    description: "Mỗi từ một câu trắc nghiệm nâng cao, có giải thích ngay sau khi chọn.",
   },
   {
     order: 4,
@@ -321,7 +321,7 @@ export function TestConfigStep({
               <div className="space-y-1">
                 <p className="font-bold">Chưa đủ từ vựng để tạo bài kiểm tra</p>
                 <p>
-                  Cần chọn ít nhất {MIN_WORDS_FOR_PERSONAL_TEST} từ vựng duy nhất để AI tạo bài tập Matching, Sentence Completion, Synonyms Matching và Cloze Test có ý nghĩa.
+                  Cần chọn ít nhất {MIN_WORDS_FOR_PERSONAL_TEST} từ vựng duy nhất để AI tạo bài tập Matching, Sentence Completion, Lexico-Grammar và Cloze Test có ý nghĩa.
                 </p>
               </div>
             </div>

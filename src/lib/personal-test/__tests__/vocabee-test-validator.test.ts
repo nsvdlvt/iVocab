@@ -19,7 +19,7 @@ describe("Personal Test: Vocabee Test Validator & Schema", () => {
   });
 
   it("should fail when schema literal is incorrect", () => {
-    const invalid = { ...SAMPLE_VOCABEE_TEST, schema: "vocabee-test-v2" };
+    const invalid = { ...SAMPLE_VOCABEE_TEST, schema: "vocabee-test-v99" };
     const result = validateVocabeeTestJson(invalid);
     expect(result.valid).toBe(false);
     if (!result.valid) {

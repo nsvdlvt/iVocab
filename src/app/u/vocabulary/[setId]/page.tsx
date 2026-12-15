@@ -283,7 +283,29 @@ export default async function VocabSetDetailPage({ params }: PageProps) {
       </div>
 
       {/* Study Modes Grid */}
-      <StudyModes setId={setId} />
+      <StudyModes
+        setId={setId}
+        setTitle={set.title}
+        initialWords={wordsWithReview.map((w) => ({
+          id: w.id,
+          set_id: w.set_id,
+          set_title: set.title,
+          set_color: set.color,
+          word: w.word,
+          ipa: w.ipa,
+          part_of_speech: w.part_of_speech,
+          meaning: w.meaning,
+          example: w.example,
+          example_translation: w.example_translation,
+          synonyms: w.synonyms,
+          note: w.note,
+          difficulty: w.difficulty,
+          created_at: w.created_at,
+          is_starred: w.is_starred,
+          srsLevel: SrsService.getLevelFromReview(w.review ?? null),
+          audio_url: w.audio_url,
+        }))}
+      />
 
       {/* Vocabulary List Section */}
       <section className="space-y-3">

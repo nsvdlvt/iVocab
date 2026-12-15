@@ -1,3 +1,4 @@
+import { matchesTarget, normalizeTargetToken } from "./word-forms";
 import { z } from "zod";
 
 export const MatchingItemSchema = z
@@ -81,9 +82,40 @@ export const ClozeTestExerciseSchema = z
   })
   .strict();
 
+const required = z.string().trim().min(1);
+const optionId = z.enum(["A", "B", "C", "D"]);
+export const LexicoGrammarItemSchema = z.object({
+  id: z.number().int().positive(),
+  sourceVocabularyIds: z.array(required).min(1),
+  target_word: required,
+  sentence: required.regex(/^[^_]*___[^_]*$/).refine(s => !/what does .* mean|translate into|meaning of the word/i.test(s)),
+  options: z.array(z.object({
+    id: optionId, text: required, meaning: required, explanation: required,
+  }).strict()).length(4),
+  correct_option_id: optionId,
+  translation: required,
+  explanation: required,
+  grammar: z.object({ name: required, structure: required, explanation: required }).strict().nullable(),
+  usage_notes: z.array(required),
+}).strict().refine(q => {
+  const answer = q.options.find(o => o.id === q.correct_option_id);
+  return new Set(q.options.map(o => o.id)).size === 4 &&
+    new Set(q.options.map(o => normalizeTargetToken(o.text.normalize("NFKC").replaceAll("’", "'")))).size === 4 &&
+    !!answer && matchesTarget(answer.text, q.target_word);
+}, "Đáp án trùng, thiếu hoặc không khớp từ mục tiêu.");
+
+export const LexicoGrammarExerciseSchema = z.object({
+  type: z.literal("lexico_grammar"),
+  items: z.array(LexicoGrammarItemSchema).min(1),
+}).strict().refine(({items}) => items.every((q,i) => q.id === i + 1) &&
+  new Set(items.map(q => normalizeTargetToken(q.sentence))).size === items.length &&
+  new Set(items.map(q => normalizeTargetToken(q.target_word))).size === items.length,
+  "Câu hỏi hoặc từ mục tiêu bị lặp, hoặc ID sai thứ tự.");
+
 export const ExerciseSchema = z.discriminatedUnion("type", [
   MatchingExerciseSchema,
   SentenceCompletionExerciseSchema,
+  LexicoGrammarExerciseSchema,
   SynonymsMatchingExerciseSchema,
   ClozeTestExerciseSchema,
 ]);
@@ -103,9 +135,7 @@ export const VocabeeTestSetSchema = z
 
 export const VocabeeTestSchema = z
   .object({
-    schema: z.literal("vocabee-test-v1", {
-      message: 'Trường "schema" phải có giá trị chính xác là "vocabee-test-v1"',
-    }),
+    schema: z.enum(["vocabee-test-v1", "vocabee-test-v2"]),
     title: z.string().trim().min(1, { message: "Tiêu đề bài kiểm tra không được để trống" }),
     total_words: z
       .number()
@@ -119,4 +149,33 @@ export const VocabeeTestSchema = z
       .array(VocabeeTestSetSchema)
       .min(1, { message: "Bài kiểm tra phải có ít nhất 1 Set" }),
   })
-  .strict();
+  .strict()
+  .superRefine((test, ctx) => {
+    const seen = new Set<string>();
+    const sentences = new Set<string>();
+    const targets = new Set<string>();
+    test.sets.forEach((set, i) => {
+      const issue = (message: string) => ctx.addIssue({ code: "custom", path: ["sets", i, "exercises", 2], message });
+      const third = set.exercises[2];
+      const legacy = test.schema === "vocabee-test-v1";
+      if (set.exercises.some(e => e.type === (legacy ? "lexico_grammar" : "synonyms_matching")))
+        issue("Dạng bài không phù hợp phiên bản đề.");
+      if (legacy) return;
+      if (third?.type !== "lexico_grammar" || third.items.length !== set.words.length) {
+        issue("Cần đúng một câu Lexico-Grammar cho mỗi từ.");
+        return;
+      }
+      third.items.forEach(q => {
+        const target = normalizeTargetToken(q.target_word);
+        const sentence = normalizeTargetToken(q.sentence);
+        if (!set.words.includes(q.target_word) || targets.has(target) || sentences.has(sentence))
+          issue("Từ mục tiêu không hợp lệ hoặc câu hỏi bị lặp.");
+        targets.add(target);
+        sentences.add(sentence);
+        for (const id of q.sourceVocabularyIds) {
+          if (seen.has(id)) issue("ID từ vựng bị lặp.");
+          seen.add(id);
+        }
+      });
+    });
+  });

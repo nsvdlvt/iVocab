@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import {
   Layers,
@@ -10,16 +10,20 @@ import {
   Sparkles,
   ArrowUpRight,
   Mic,
+  ClipboardCheck,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
+import { VocabularySelectionDialog } from "@/features/comprehensive-practice/components/VocabularySelectionDialog";
+import type { SelectableVocabularyWord } from "@/features/comprehensive-practice/types";
 
 interface StudyMode {
   id: string;
   title: string;
   description: string;
   icon: React.ComponentType<{ className?: string }>;
-  href: string;
+  href?: string;
+  onClick?: () => void;
   iconStyle: string;
   badge?: string;
 }
@@ -27,9 +31,17 @@ interface StudyMode {
 interface StudyModesProps {
   setId: string;
   basePath?: string;
+  setTitle?: string;
+  initialWords?: SelectableVocabularyWord[];
 }
 
-export function StudyModes({ setId, basePath = "/u/vocabulary" }: StudyModesProps) {
+export function StudyModes({
+  setId,
+  basePath = "/u/vocabulary",
+  setTitle,
+  initialWords,
+}: StudyModesProps) {
+  const [isComprehensiveOpen, setIsComprehensiveOpen] = useState(false);
   const modes: StudyMode[] = [
     {
       id: "flashcard",
@@ -79,6 +91,19 @@ export function StudyModes({ setId, basePath = "/u/vocabulary" }: StudyModesProp
     },
   ];
 
+  if (basePath === "/u/vocabulary") {
+    modes.push({
+      id: "comprehensive",
+      title: "Tổng hợp",
+      description: "Ôn tập và kiểm tra từ vựng qua Flashcards và 4 dạng bài tập tổng hợp.",
+      icon: ClipboardCheck,
+      onClick: () => setIsComprehensiveOpen(true),
+      iconStyle:
+        "bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border-indigo-500/20",
+      badge: "AI",
+    });
+  }
+
   if (basePath === "/vocabulary") {
     modes.push({
       id: "ai-quiz",
@@ -106,49 +131,79 @@ export function StudyModes({ setId, basePath = "/u/vocabulary" }: StudyModesProp
       >
         {modes.map((mode) => {
           const Icon = mode.icon;
+          const cardContent = (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div
+                  className={cn(
+                    "flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border",
+                    mode.iconStyle
+                  )}
+                >
+                  <Icon className="h-4.5 w-4.5" />
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  {mode.badge && (
+                    <Badge
+                      variant="secondary"
+                      className="h-5 rounded-md px-1.5 text-[10px] font-semibold"
+                    >
+                      {mode.badge}
+                    </Badge>
+                  )}
+                  <ArrowUpRight className="h-4 w-4 text-muted-foreground/50 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-primary" />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <h3 className="text-sm font-semibold tracking-tight text-foreground transition-colors group-hover:text-primary">
+                  {mode.title}
+                </h3>
+                <p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+                  {mode.description}
+                </p>
+              </div>
+            </div>
+          );
+
+          const cardClassName =
+            "group relative flex flex-col justify-between rounded-xl border border-border/80 bg-card p-4 text-left shadow-2xs transition-all duration-200 hover:-translate-y-0.5 hover:border-primary/35 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 cursor-pointer";
+
+          if (mode.onClick) {
+            return (
+              <button
+                key={mode.id}
+                type="button"
+                onClick={mode.onClick}
+                className={cardClassName}
+              >
+                {cardContent}
+              </button>
+            );
+          }
+
           return (
             <Link
               key={mode.id}
-              href={mode.href}
-              className="group relative flex flex-col justify-between rounded-xl border border-border/80 bg-card p-4 shadow-2xs transition-all duration-200 hover:-translate-y-0.5 hover:border-primary/35 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+              href={mode.href ?? "#"}
+              className={cardClassName}
             >
-              <div className="space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div
-                    className={cn(
-                      "flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border",
-                      mode.iconStyle
-                    )}
-                  >
-                    <Icon className="h-4.5 w-4.5" />
-                  </div>
-
-                  <div className="flex items-center gap-1.5">
-                    {mode.badge && (
-                      <Badge
-                        variant="secondary"
-                        className="h-5 rounded-md px-1.5 text-[10px] font-semibold"
-                      >
-                        {mode.badge}
-                      </Badge>
-                    )}
-                    <ArrowUpRight className="h-4 w-4 text-muted-foreground/50 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-primary" />
-                  </div>
-                </div>
-
-                <div className="space-y-1">
-                  <h3 className="text-sm font-semibold tracking-tight text-foreground transition-colors group-hover:text-primary">
-                    {mode.title}
-                  </h3>
-                  <p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
-                    {mode.description}
-                  </p>
-                </div>
-              </div>
+              {cardContent}
             </Link>
           );
         })}
       </div>
+
+      {basePath === "/u/vocabulary" && (
+        <VocabularySelectionDialog
+          open={isComprehensiveOpen}
+          onOpenChange={setIsComprehensiveOpen}
+          setId={setId}
+          setTitle={setTitle}
+          initialWords={initialWords}
+        />
+      )}
     </section>
   );
 }

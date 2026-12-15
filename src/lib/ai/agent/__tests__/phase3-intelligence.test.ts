@@ -92,6 +92,23 @@ const { mockWords, mockSets } = vi.hoisted(() => {
   return { mockWords, mockSets };
 });
 
+// Exercise the real generator, validation and confirmation flow without external network access.
+vi.mock("@/lib/ai/cloudflare", async (importOriginal) => {
+  const provider = await importOriginal<typeof import("@/lib/ai/cloudflare")>();
+  const { lexicoResponse, buildValidSetJson } = await import("@/lib/personal-test/__tests__/generation-fixtures");
+  return {
+    ...provider,
+    executeChatCompletionWithFallback: vi.fn(async ({ messages }: { messages: { content: string }[] }) => {
+      const prompt = messages.at(-1)!.content;
+      const { exercises } = buildValidSetJson(1, mockWords.map(w => w.word));
+      const content = prompt.startsWith("LEXICO_") ? lexicoResponse(prompt) : JSON.stringify({
+        matching: exercises[0], sentence_completion: exercises[1], cloze_test: exercises[3],
+      });
+      return { completion: { choices: [{ finish_reason: "stop", message: { content } }] } };
+    }),
+  };
+});
+
 vi.mock("@/lib/supabase/server", () => ({
   createClient: vi.fn().mockImplementation(async () => ({
     from: (table: string) => {
@@ -215,5 +232,6 @@ describe("Phase 3 – Learning Intelligence & Exercise Generation", () => {
 
     expect(res.confirmations).toHaveLength(1);
     expect(res.confirmations?.[0].action).toBe("save_personal_test");
+    expect(res.data).toMatchObject({ requiresConfirmation: true, wordCount: 2 });
   });
 });
