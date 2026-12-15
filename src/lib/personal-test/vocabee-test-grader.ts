@@ -131,6 +131,7 @@ export function gradeVocabeeTest(
             itemId: item.id,
             prompt: `Từ: "${item.word}"`,
             userAnswer: userAns,
+            targetWord:item.word,
             correctAnswer: item.definition,
             isCorrect,
             explanation: item.explanation,

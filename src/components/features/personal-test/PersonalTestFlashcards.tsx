@@ -244,7 +244,7 @@ export function PersonalTestFlashcards({
             Bạn có thể chuyển thẳng sang phần bài tập kiểm tra.
           </p>
         </div>
-        <Button type="button" onClick={onStartTest} className="gap-2 cursor-pointer font-semibold">
+        <Button type="button" onClick={onStartTest} disabled={!exercisesReady} className="gap-2 cursor-pointer font-semibold">
           <span>Bắt đầu kiểm tra</span>
           <ArrowRight className="h-4 w-4" />
         </Button>
@@ -461,7 +461,7 @@ export function PersonalTestFlashcards({
           <Button
             type="button"
             size="sm"
-            onClick={onStartTest}
+            onClick={onStartTest} disabled={!exercisesReady}
             className="h-8 gap-1.5 text-xs font-semibold cursor-pointer shadow-2xs"
           >
             <span>{hasStartedExercises ? "Tiếp tục kiểm tra" : "Bắt đầu kiểm tra"}</span>
@@ -551,7 +551,7 @@ export function PersonalTestFlashcards({
             <Button
               type="button"
               size="sm"
-              onClick={onStartTest}
+              onClick={onStartTest} disabled={!exercisesReady}
               className="cursor-pointer gap-1.5 text-xs font-semibold"
             >
               <span>Bắt đầu kiểm tra</span>

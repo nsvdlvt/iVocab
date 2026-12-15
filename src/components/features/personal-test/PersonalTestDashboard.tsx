@@ -1,4 +1,5 @@
 "use client";
+import {Resume} from "@/features/comprehensive-practice/components/Resume";
 
 import React, { useState } from "react";
 import Link from "next/link";
@@ -72,6 +73,7 @@ export function PersonalTestDashboard({
         </Button>
       </div>
 
+      <Resume />
       {/* Saved Tests Grid (Default View) */}
       <div className="space-y-4">
         <div className="flex items-center justify-between gap-3">

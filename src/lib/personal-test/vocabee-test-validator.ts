@@ -25,7 +25,7 @@ const EXERCISE_NAMES: Record<ExerciseType, string> = {
 
 import { normalizeTargetToken, resolveAnswerToTargetWord, definitionContainsTargetWord } from "./word-forms";
 export { normalizeTargetToken, resolveAnswerToTargetWord, definitionContainsTargetWord };
-function validateClozeExerciseSemantics(
+export function validateClozeExerciseSemantics(
   exercisePath: string,
   passage: string,
   answers: Array<{ id: number; answer: string; explanation: string }>,

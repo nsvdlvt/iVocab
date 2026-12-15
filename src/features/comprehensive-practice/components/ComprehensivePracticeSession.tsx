@@ -1,5 +1,6 @@
 "use client";
 
+import {Practice} from "./Practice";
 import React, { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -47,7 +48,12 @@ interface ComprehensivePracticeSessionProps {
   requestedSessionId?: string | null;
 }
 
-export function ComprehensivePracticeSession({
+export function ComprehensivePracticeSession(props:ComprehensivePracticeSessionProps){
+  const id=props.requestedSessionId
+  if(id && /^[0-9a-f-]{36}$/i.test(id))return <Practice id={id} key={id}/>
+  return <LegacySession {...props}/>
+}
+function LegacySession({
   setId,
   setTitle,
   initialWords,

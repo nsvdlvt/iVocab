@@ -40,7 +40,7 @@ const verdicts = z.object({ reviews: z.array(z.object({
   id: z.number().int(), acceptable: z.array(z.string()), valid: z.boolean(), reason: z.string().default(""),
 }).catch({ id: -1, acceptable: [], valid: false, reason: "" })) });
 
-function shuffle<T>(input: T[]) {
+export function shuffle<T>(input: T[]) {
   const values = [...input];
   for (let i = values.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
@@ -53,6 +53,7 @@ export async function generateLexico(
   words: DeduplicatedTargetWord[], setIndex: number, complete: AiTextCompleter,
   parse: (raw: string) => unknown, signal?: AbortSignal,
   accepted = new Map<number, LexicoGrammarItem>(),
+  checkpoint?: () => Promise<void>,
 ): Promise<LexicoGrammarExercise> {
   const targets = words.map((w, index) => ({
     id: index + 1, word: w.word, meaning: w.meaning, alternatives: w.alternativeMeanings,
@@ -112,6 +113,7 @@ export async function generateLexico(
           seen.add(sentence);
           accepted.set(q.id, { ...q, options: shuffle(q.options) });
         }
+        await checkpoint?.();
       } catch (error) {
         signal?.throwIfAborted();
         if (!(error instanceof z.ZodError) && !(error instanceof SyntaxError) &&

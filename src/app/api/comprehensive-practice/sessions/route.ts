@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { nanoid } from "nanoid";
+import { insert,list,load,mutate } from "@/features/comprehensive-practice/services/store"
+import { advance,plan,progressSchema,visible } from "@/features/comprehensive-practice/services/plan"
 import { createClient } from "@/lib/supabase/server";
 import { PersonalTestRepository } from "@/repositories/personal-test.repository";
 import { VocabSetRepository } from "@/repositories/vocab-set.repository";
@@ -15,6 +16,7 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 const CreateSessionSchema = z.object({
+  sessionId:z.string().uuid(), title:z.string().trim().max(140).optional(),
   sourceSetId: z.string().trim().min(1),
   vocabularyIds: z
     .array(z.string().trim().min(1))
@@ -118,16 +120,9 @@ export async function POST(request: Request) {
 
     const suggestedTitle = suggestTestTitle(sourceSets, deduplicatedWords.length);
 
-    return NextResponse.json({
-      success: true,
-      sessionId: nanoid(16),
-      sourceSetId,
-      sourceSetTitle: primarySet.title,
-      sourceSets,
-      selectedVocabularyIds: verifiedRecords.map((r) => r.id),
-      deduplicatedWords,
-      suggestedTitle,
-    });
+    const {sessionId,title}=parsedBody.data
+    const state=await insert(user.id,sessionId,[...new Set([sourceSetId,...uniqueSetsMap.keys()])],plan(title||suggestedTitle,sourceSetId,deduplicatedWords))
+    return NextResponse.json({success:true,sessionId,sourceSetId:state.source})
   } catch (error) {
     console.error("[API comprehensive-practice/sessions] Error:", error);
     return NextResponse.json(
@@ -135,4 +130,38 @@ export async function POST(request: Request) {
       { status: 500 }
     );
   }
+}
+
+function failure(e:unknown){
+  const reason=e instanceof Error?e.message:""
+  return NextResponse.json({error:"Không thể đồng bộ phiên học."},{status:reason==="missing"?404:reason==="invalid"?400:reason==="conflict"?409:503})
+}
+export async function GET(req:Request){
+  const {data:{user}}=await (await createClient()).auth.getUser()
+  if(!user)return new Response(null,{status:401})
+  const q=new URL(req.url).searchParams,id=q.get("id")
+  try{
+    if(id && !z.string().uuid().safeParse(id).success)throw new Error("invalid")
+    return NextResponse.json(id?visible(await load(user.id,id)):await list(user.id,q.get("source")),{headers:{"Cache-Control":"private, no-store"}})
+  }catch(e){return failure(e)}
+}
+const change=z.object({id:z.string().uuid(),write:z.string().uuid(),index:z.number().int().nonnegative(),
+  revision:z.number().int().nonnegative(),action:z.enum(["save","next","submit"]),progress:progressSchema})
+export async function PATCH(req:Request){
+  const {data:{user}}=await (await createClient()).auth.getUser()
+  if(!user)return new Response(null,{status:401})
+  const input=change.safeParse(await req.json().catch(()=>null))
+  if(!input.success)return new Response(null,{status:400})
+  const v=input.data
+  try{
+    const {state}=await mutate(user.id,v.id,p=>{
+      if(p.lastWrite===v.write)return false
+      if(p.revision!==v.revision)throw new Error("conflict")
+      advance(p,v.index,v.action,v.progress)
+      p.lastWrite=v.write
+      p.revision++
+      return true
+    })
+    return NextResponse.json(visible(state))
+  }catch(e){return failure(e)}
 }

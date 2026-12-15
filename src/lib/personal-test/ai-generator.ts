@@ -10,6 +10,7 @@ import type {
   VocabeeTestSet,
   ValidationErrorItem,
 } from "@/types/vocabee-test";
+import {validateClozeExerciseSemantics} from "./vocabee-test-validator";
 import {
   type DeduplicatedTargetWord,
   distributeWordsIntoSets,
@@ -680,7 +681,8 @@ async function generatePartAWithRepair(
   allSetWords: DeduplicatedTargetWord[],
   plan: ExerciseWordPlan,
   completer: AiTextCompleter,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  strict = false
 ): Promise<{
   label: string;
   matching: MatchingExercise;
@@ -707,6 +709,10 @@ async function generatePartAWithRepair(
     const extracted = extractPartACandidate(parsed);
     const matching = normalizeMatchingExercise(extracted.matching, targetList);
     const errors = validatePartA(matching, targetList, requiredMatching);
+    if(strict && matching && (matching.items.length!==requiredMatching.length ||
+      new Set(matching.items.map(q=>normalizeTargetToken(q.definition))).size!==requiredMatching.length)){
+      errors.push({path:"matching.items",message:"Use exactly one unique definition for each of "+requiredMatching.join(", ")})
+    }
 
     if (errors.length === 0 && matching) {
       return { label: extracted.label, matching };
@@ -736,14 +742,18 @@ async function generatePartBWithRepair(
   allSetWords: DeduplicatedTargetWord[],
   plan: ExerciseWordPlan,
   completer: AiTextCompleter,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  draft?: SetDraft, checkpoint?: () => Promise<void>
 ): Promise<{
   sentence_completion: SentenceCompletionExercise;
   cloze_test: ClozeTestExercise;
 }> {
   const targetList = allSetWords.map((w) => w.word);
   const requiredSentence = plan.sentenceWords.map((w) => w.word);
-  let prompt = buildPartBPrompt(setIndex, totalSets, allSetWords, plan);
+  if (draft?.sentence && draft.cloze) return {sentence_completion:draft.sentence,cloze_test:draft.cloze};
+  const missing = () => draft?.sentence ? "Return ONLY cloze_test. Omit sentence_completion." :
+    draft?.cloze ? "Return ONLY sentence_completion. Omit cloze_test." : "";
+  let prompt = buildPartBPrompt(setIndex, totalSets, allSetWords, plan)+"\n"+missing();
   const basePrompt = prompt;
   let lastErrors: ValidationErrorItem[] = [];
 
@@ -761,10 +771,24 @@ async function generatePartBWithRepair(
     }
 
     const extracted = extractPartBCandidate(parsed);
-    const sentence = normalizeSentenceExercise(extracted.sentence_completion, targetList);
-    const cloze = normalizeClozeExercise(extracted.cloze_test, targetList);
+    const sentence = draft?.sentence ?? normalizeSentenceExercise(extracted.sentence_completion, targetList);
+    const cloze = draft?.cloze ?? normalizeClozeExercise(extracted.cloze_test, targetList);
     const errors = validatePartB(sentence, cloze, targetList, requiredSentence);
 
+    if (draft) {
+      if(sentence && sentence.items.length!==requiredSentence.length)
+        errors.push({path:"sentence_completion.items",message:"Use each assigned word exactly once: "+requiredSentence.join(", ")})
+      if(cloze){
+        validateClozeExerciseSemantics("cloze_test",cloze.passage,cloze.answers,cloze.word_bank,errors)
+        const required=plan.clozeWords.map(w=>w.word)
+        const used=new Set(cloze.answers.map(q=>resolveAnswerToTargetWord(q.answer,required)))
+        if(cloze.answers.length!==required.length || required.some(w=>!used.has(w)))
+          errors.push({path:"cloze_test.answers",message:"Use each assigned word exactly once: "+required.join(", ")})
+      }
+      if (sentence && !errors.some(e=>e.path.startsWith("sentence"))) draft.sentence=sentence;
+      if (cloze && !errors.some(e=>e.path.startsWith("cloze"))) draft.cloze=cloze;
+      await checkpoint?.();
+    }
     if (errors.length === 0 && sentence && cloze) {
       return { sentence_completion: sentence, cloze_test: cloze };
     }
@@ -773,9 +797,9 @@ async function generatePartBWithRepair(
       prompt = buildTargetedRepairPrompt(
         "Part B",
         targetList,
-        { sentence_completion: sentence, cloze_test: cloze },
+        { sentence_completion: draft?.sentence ? undefined : sentence, cloze_test: draft?.cloze ? undefined : cloze },
         errors
-      );
+      )+"\n"+missing();
     }
   }
 
@@ -834,7 +858,9 @@ export function normalizeSetCandidate(
   };
 }
 
-interface SetDraft {
+export interface SetDraft {
+  sentence?: SentenceCompletionExercise;
+  cloze?: ClozeTestExercise;
   partA?: Awaited<ReturnType<typeof generatePartAWithRepair>>;
   partB?: Awaited<ReturnType<typeof generatePartBWithRepair>>;
   accepted: Map<number, import("@/types/vocabee-test").LexicoGrammarItem>;
@@ -867,22 +893,23 @@ function saveDraft(owner: string, fingerprint: string, sets: SetDraft[]) {
   timer.unref?.();
 }
 
-async function generateAndValidateSingleSet(
+export async function generateAndValidateSingleSet(
   draft: SetDraft,
   setIndex: number,
   totalSets: number,
   words: DeduplicatedTargetWord[],
-  completer: AiTextCompleter,
-  signal?: AbortSignal
+  completer: AiTextCompleter = defaultAiCompleter,
+  signal?: AbortSignal,
+  checkpoint?: (validating?: boolean) => Promise<void>
 ): Promise<VocabeeTestSet> {
   const targetWordStrings = words.map((w) => w.word);
   const plan = planExerciseWordAssignments(words);
 
   // Wait for sibling tasks before releasing the generation slot and saving partial work.
   const [a, lexicoResult, b] = await Promise.allSettled([
-    draft.partA ?? generatePartAWithRepair(setIndex, totalSets, words, plan, completer, signal),
-    generateLexico(words, setIndex, completer, extractJsonObjectFromText, signal, draft.accepted),
-    draft.partB ?? generatePartBWithRepair(setIndex, totalSets, words, plan, completer, signal),
+    draft.partA ?? generatePartAWithRepair(setIndex, totalSets, words, plan, completer, signal,!!checkpoint).then(async part=>{draft.partA=part; await checkpoint?.(); return part}),
+    generateLexico(words, setIndex, completer, extractJsonObjectFromText, signal, draft.accepted, checkpoint),
+    draft.partB ?? generatePartBWithRepair(setIndex, totalSets, words, plan, completer, signal, checkpoint ? draft : undefined, checkpoint),
   ]);
   if (a.status === "fulfilled") draft.partA = a.value;
   if (b.status === "fulfilled") draft.partB = b.value;
@@ -893,6 +920,7 @@ async function generateAndValidateSingleSet(
   const partB = b.value;
   const lexico = lexicoResult.value;
 
+  await checkpoint?.(true);
   const assembledSet: VocabeeTestSet = {
     id: `set-${setIndex + 1}`,
     label: partA.label,

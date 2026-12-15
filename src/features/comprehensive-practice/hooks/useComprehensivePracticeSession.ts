@@ -7,7 +7,6 @@ import type {
   PerSetFlashcardState,
   PersonalTestFlashcardItem,
   TestMode,
-  VocabeeTest,
 } from "../types";
 import {
   createDefaultPerSetFlashcardState,
@@ -92,11 +91,13 @@ export function useComprehensivePracticeSession(
       );
 
       try {
-        const res = await fetch("/api/comprehensive-practice/generate", {
+        const res = await fetch("/api/comprehensive-practice/sessions", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           signal: controller.signal,
           body: JSON.stringify({
+            sessionId: crypto.randomUUID(),
+            sourceSetId: targetSession.sourceSetId,
             title: targetSession.testTitle,
             vocabularyIds: targetSession.selectedVocabularyIds,
           }),
@@ -107,26 +108,14 @@ export function useComprehensivePracticeSession(
           return;
         }
 
-        if (!res.ok || !data?.success || !data?.test) {
+        if (!res.ok || !data?.success || !data?.sessionId) {
           throw new Error(
             data?.error ||
               "Không thể tạo bài tập AI lúc này. Bạn vẫn có thể ôn Flashcards và thử lại."
           );
         }
 
-        const generatedTest = data.test as VocabeeTest;
-        setSession((prev) =>
-          prev && prev.sessionId === targetSession.sessionId
-            ? {
-                ...prev,
-                testContent: generatedTest,
-                testId: (data.testId as string | null) ?? null,
-                attemptId: (data.attemptId as string | null) ?? null,
-                generationStatus: "ready",
-                generationError: null,
-              }
-            : prev
-        );
+        window.location.replace("/u/practice/"+data.sessionId);
       } catch (err) {
         if (
           controller.signal.aborted ||
@@ -163,7 +152,8 @@ export function useComprehensivePracticeSession(
   useEffect(() => {
     if (!isHydrated || !session) return;
     if (session.generationStatus === "idle" && !session.testContent) {
-      void triggerGeneration(session);
+      const timer=setTimeout(()=>void triggerGeneration(session),0);
+      return ()=>clearTimeout(timer);
     }
   }, [isHydrated, session, triggerGeneration]);
 

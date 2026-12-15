@@ -83,12 +83,13 @@ export const ClozeTestExerciseSchema = z
   .strict();
 
 const required = z.string().trim().min(1);
-const optionId = z.enum(["A", "B", "C", "D"]);
+export const optionId = z.enum(["A", "B", "C", "D"]);
+export const gapSentence = required.regex(/^[^_]*___[^_]*$/).refine(s => !/what does .* mean|translate into|meaning of the word/i.test(s));
 export const LexicoGrammarItemSchema = z.object({
   id: z.number().int().positive(),
   sourceVocabularyIds: z.array(required).min(1),
   target_word: required,
-  sentence: required.regex(/^[^_]*___[^_]*$/).refine(s => !/what does .* mean|translate into|meaning of the word/i.test(s)),
+  sentence: gapSentence,
   options: z.array(z.object({
     id: optionId, text: required, meaning: required, explanation: required,
   }).strict()).length(4),
@@ -97,12 +98,18 @@ export const LexicoGrammarItemSchema = z.object({
   explanation: required,
   grammar: z.object({ name: required, structure: required, explanation: required }).strict().nullable(),
   usage_notes: z.array(required),
-}).strict().refine(q => {
+}).strict().refine(validLexicoKey, "Đáp án trùng, thiếu hoặc không khớp từ mục tiêu.");
+
+export function validLexicoKey(q: {
+  options: { id: string; text: string }[];
+  correct_option_id: string;
+  target_word: string;
+}) {
   const answer = q.options.find(o => o.id === q.correct_option_id);
   return new Set(q.options.map(o => o.id)).size === 4 &&
     new Set(q.options.map(o => normalizeTargetToken(o.text.normalize("NFKC").replaceAll("’", "'")))).size === 4 &&
     !!answer && matchesTarget(answer.text, q.target_word);
-}, "Đáp án trùng, thiếu hoặc không khớp từ mục tiêu.");
+}
 
 export const LexicoGrammarExerciseSchema = z.object({
   type: z.literal("lexico_grammar"),

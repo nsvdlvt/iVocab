@@ -150,3 +150,42 @@ Consolidated Vocabee's multi-workspace routing (`Choose Workspace`, `Vocabeer`, 
 - Tách nhỏ nhóm có JSON bị cắt và chỉ tạo lại câu có kết quả kiểm tra lỗi. Kiểm tra cả luồng xác nhận từ trợ lý với phản hồi AI giả lập trong bộ kiểm thử.
 - 85/85 kiểm thử thuộc 12 tệp đạt. TypeScript và ESLint cho phần kiểm tra bổ sung đạt. Next.js production build bằng Webpack thành công, 48/48 trang tĩnh, dùng phông chữ gốc từ bộ nhớ đệm.
 - Chưa kiểm chứng nội dung sinh trực tuyến vì môi trường không phân giải được api.cloudflare.com (ENOTFOUND).
+
+### Adaptive Lexico-Grammar · 15/12/2026
+- 01 Audit: Next 16 Route Handlers, Supabase owner filters, review status, StudyModes, VocabularySelectionDialog, Personal Test validator and Cloudflare OpenAI-compatible endpoint. No OpenRouter key. DNS unavailable for DB and both providers.
+- 02 Shared gap, option ID and lexical key checks in vocabee-test-schema.ts, shuffle in lexico-generator.ts.
+- 03 StudyModes + VocabularySelectionDialog: independent route, one to 100 unique entries, existing cross-set filters, IDs and SRS levels in tab storage.
+- 04–05 engine.ts + provider.ts: compact generation, shared structural checks, blind independent review and bounded regeneration. No answer metadata in visible DTO.
+- 06 storage.ts + 20261215223000_lexico.sql: user-scoped PostgreSQL reservation, conditional first selection, idempotent retry, six-hour validity. Migration pending, connected Supabase project differs from .env.local.
+- 07–08 api/lexico/route.ts, analysis.ts, protocol.ts: separate grade and explanation, SDK SSE to NDJSON, partial UTF-8 handling, structured evidence, abort and retry.
+- 09 .env.example + benchmark.test.ts. OpenRouter free router is a budget default, not a speed winner. Cloudflare uses configured grammar model and existing fallback. Measure cold/warm samples via LEXICO_BENCH=1.
+- 10–11 adaptive.ts derives streaks and coverage from attempts. Alternate new words and spaced review, repeated grammar evidence, no permanent SRS writes. Benchmark 0/6 samples, 12 transport errors incl. fallback, no latency or quality data.
+- 12–13 LexicoSession.tsx and member page: responsive question, single progressive explanation, one validated slot, session-only summary and targeted practice. Changing question cancels unfinished explanations.
+- 14–15 Security: authenticated handler, verified source IDs, owner-filtered private DB, advisory locks, 30 reservations per five minutes, four explanation attempts, plain text. Timings via [lexico] metrics; no prompts or account identifiers logged.
+- 16 Verification: 76/76 focused tests (Lexico + Personal Test). Mocked OpenRouter SSE passed through OpenAI SDK, route and browser decoder before stream completion. Chrome 375/1280 isolated component check with synthetic fetch: partial feedback, retry (one grade, two explanations), next and summary, single-word start enabled. Direct localhost connection timed out. Full test run before adding route cases: 521 passed, 10 failed in Cloudflare, learning and translation suites, one opt-in benchmark skipped.
+- 17 Production build (webpack, locally cached original fonts) compiled, generated 51/51 pages including dynamic lexico routes. Rechecked the later buffer signature and validation metric changes with targeted tests. No hosted deployment.
+- Deployment: apply supabase/migrations/20261215223000_lexico.sql on iVocab with DATABASE_URL owner access. Do not use the separate connected project. For OpenRouter set OPENROUTER_API_KEY and optionally OPENROUTER_LEXICO_GENERATION_MODEL, OPENROUTER_LEXICO_VERIFICATION_MODEL, OPENROUTER_LEXICO_EXPLANATION_MODEL and OPENROUTER_LEXICO_FALLBACK_MODEL. Run LEXICO_BENCH=1 with Vitest on src/features/lexico/benchmark.test.ts per candidate and review synthetic samples before selecting a provider. No real AI, database round-trip or authenticated live browser verification in this environment.
+
+## 2026-12-15 — Sequential comprehensive practice
+
+1. Audit — browser-only sessionStorage, two eager API routes and legacy personal_tests requiring complete test JSON. Keep historical attempts unchanged.
+
+2. Storage — additive practice_sessions migration, private server access, owner filter and RLS. Remote connector points to a different project, migration pending.
+
+3. Generation — expose single-set generator, checkpoint verified Lexico batches, Matching, Sentence and Cloze independently.
+
+4. State — owner-scoped row locks, idempotent creation and versioned saves, guarded activation and redacted reads.
+
+5. Autosave — serial revision queue, local unsent drafts, immediate action writes and explicit conflicts.
+
+6. Resume — list multiple sessions per source and on Personal Test dashboard. Both builders create persistent plans.
+
+7. Navigation — locked future sets, explicit next-set transition, active flashcards and read-only past exercises.
+
+8. Recovery — lease heartbeat, expiry and fencing, partial retries, network outbox and sync feedback.
+
+9. Results — server-side grading from saved answers, weighted overall totals, grammar topics and review.
+
+10. Tests — 74 passed, 1 skipped in focused suites including 45-word progression, checkpoint retry, answer locks and review. Remote database and authenticated device tests unavailable.
+
+11. Production — npm run build -- --webpack passed (51 pages). Default Turbopack failed on a Windows pg junction. Focused suites now 75 passed, 1 skipped including unauthenticated route guards. Playwright HTTP timed out on localhost and 127.0.0.1. Apply supabase/migrations/20261215235000_practice_sessions.sql to iVocab before enabling this flow. The direct PostgreSQL connection returned ENOTFOUND twice. Live AI, refresh/login and cross-device persistence remain unverified.

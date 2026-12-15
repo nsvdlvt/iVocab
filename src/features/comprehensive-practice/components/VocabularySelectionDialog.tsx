@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
@@ -43,7 +43,7 @@ import {
 import { cn } from "@/lib/utils";
 import { useSpeak } from "@/hooks/use-speak";
 import type {
-  DeduplicatedTargetWord,
+
   SelectableVocabSet,
   SelectableVocabularyWord,
 } from "../types";
@@ -54,10 +54,7 @@ import {
   MIN_WORDS_FOR_PERSONAL_TEST,
   selectPriorityWordIdsToCap,
 } from "../services/exercise-engine";
-import {
-  createInitialComprehensiveSession,
-  saveComprehensiveSession,
-} from "../services/session-storage";
+import { Resume } from "./Resume";
 
 type SortOption =
   | "level_asc"
@@ -67,7 +64,7 @@ type SortOption =
   | "alpha_desc";
 
 const SORT_LABELS: Record<SortOption, string> = {
-  level_asc: "Ưu tiên level thấp (Lv0 → Lv5)",
+  level_asc: "Ưu tiên level thấp (Lv0 đến Lv5)",
   recent_desc: "Mới thêm gần đây",
   recent_asc: "Thêm cũ nhất",
   alpha_asc: "A đến Z",
@@ -86,6 +83,7 @@ const SRS_LEVEL_BADGE_STYLES: Record<number, string> = {
 const PAGE_SIZE = 30;
 
 interface VocabularySelectionDialogProps {
+  lexico?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   setId: string;
@@ -94,6 +92,7 @@ interface VocabularySelectionDialogProps {
 }
 
 export function VocabularySelectionDialog({
+  lexico = false,
   open,
   onOpenChange,
   setId,
@@ -101,6 +100,8 @@ export function VocabularySelectionDialog({
   initialWords,
 }: VocabularySelectionDialogProps) {
   const router = useRouter();
+  const startId=useRef("");
+  const [creating,setCreating]=useState(false);
   const { speakText } = useSpeak();
 
   const [wordsBySet, setWordsBySet] = useState<
@@ -134,8 +135,16 @@ export function VocabularySelectionDialog({
 
   // Reset state when dialog opens for a set
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      const reset = setTimeout(() => setCreating(false), 0);
+      return () => clearTimeout(reset);
+    }
 
+    let cancelled = false;
+    async function initializeSelection() {
+    await Promise.resolve();
+    if (cancelled) return;
+    setCreating(false);
     setSearchQuery("");
     setSetFilter("all");
     setLevelFilter("all");
@@ -159,7 +168,6 @@ export function VocabularySelectionDialog({
       return;
     }
 
-    let cancelled = false;
     const loadPrimaryWords = async () => {
       setIsLoadingInitial(true);
       setHasInitializedSelection(false);
@@ -198,7 +206,9 @@ export function VocabularySelectionDialog({
       }
     };
 
-    void loadPrimaryWords();
+    await loadPrimaryWords();
+    }
+    void initializeSelection();
     return () => {
       cancelled = true;
     };
@@ -351,7 +361,8 @@ export function VocabularySelectionDialog({
     setPage(1);
   };
 
-  const isUnderMin = uniqueSelectedCount < MIN_WORDS_FOR_PERSONAL_TEST;
+  const minimum = lexico ? 1 : MIN_WORDS_FOR_PERSONAL_TEST;
+  const isUnderMin = uniqueSelectedCount < minimum;
   const isOverMax = uniqueSelectedCount > MAX_WORDS_FOR_PERSONAL_TEST;
   const canStart =
     hasInitializedSelection &&
@@ -486,10 +497,23 @@ export function VocabularySelectionDialog({
 
     setIsStarting(true);
     try {
+      if (lexico) {
+        const session = crypto.randomUUID();
+        const levels = new Map(selectedRecords.map(w => [w.id, w.srsLevel ?? 0]));
+        sessionStorage.setItem("lexico:" + session, JSON.stringify(
+          deduplicatedSelected.map(({sourceVocabularyIds: ids}) => ({
+            ids, level: Math.min(...ids.map(id => levels.get(id) ?? 0)),
+          }))
+        ));
+        onOpenChange(false);
+        router.push(`/u/vocabulary/${encodeURIComponent(setId)}/lexico?session=${session}`);
+        return;
+      }
       const res = await fetch("/api/comprehensive-practice/sessions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          sessionId: startId.current ||= crypto.randomUUID(),
           sourceSetId: setId,
           vocabularyIds: Array.from(selectedWordIds),
         }),
@@ -500,22 +524,10 @@ export function VocabularySelectionDialog({
         throw new Error(data.error || "Không thể khởi tạo phiên luyện tập.");
       }
 
-      const session = createInitialComprehensiveSession({
-        sessionId: data.sessionId as string,
-        sourceSetId: data.sourceSetId as string,
-        sourceSetTitle: data.sourceSetTitle as string,
-        sourceSetIds: (data.sourceSets as Array<{ id: string }>).map(
-          (s) => s.id
-        ),
-        selectedVocabularyIds: data.selectedVocabularyIds as string[],
-        testTitle: data.suggestedTitle as string,
-        deduplicatedWords: data.deduplicatedWords as DeduplicatedTargetWord[],
-      });
-
-      saveComprehensiveSession(session);
+      startId.current="";
       onOpenChange(false);
       router.push(
-        `/u/vocabulary/${encodeURIComponent(setId)}/comprehensive?session=${encodeURIComponent(session.sessionId)}`
+        `/u/vocabulary/${encodeURIComponent(setId)}/comprehensive?session=${encodeURIComponent(data.sessionId)}`
       );
     } catch (err) {
       toast.error(
@@ -531,6 +543,12 @@ export function VocabularySelectionDialog({
     [allUserSets, setId]
   );
 
+  if(open && !lexico && !creating) return <Dialog open={open} onOpenChange={onOpenChange}>
+    <DialogContent className="sm:max-w-xl">
+      <DialogHeader><DialogTitle>Tổng hợp</DialogTitle><DialogDescription>{setTitle}</DialogDescription></DialogHeader>
+      <Resume source={setId} onNew={()=>setCreating(true)} />
+    </DialogContent>
+  </Dialog>
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
@@ -552,15 +570,13 @@ export function VocabularySelectionDialog({
               </span>
               <div className="min-w-0">
                 <DialogTitle className="text-sm sm:text-base font-bold tracking-tight text-foreground truncate">
-                  Chọn từ vựng — Tổng hợp
+                  Chọn từ vựng — {lexico ? "Lexico-Grammar" : "Tổng hợp"}
                 </DialogTitle>
                 <DialogDescription className="text-xs text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-0.5">
                   <span className="font-semibold text-foreground truncate max-w-[200px] sm:max-w-xs">
                     {resolvedSetTitle}
                   </span>
-                  <span>•</span>
                   <span>{allAvailableWords.length} từ khả dụng</span>
-                  <span>•</span>
                   <span
                     className={cn(
                       "font-semibold tabular-nums",
@@ -1122,7 +1138,7 @@ export function VocabularySelectionDialog({
                       <div className="flex items-start gap-2 rounded-xl border border-border bg-muted/30 p-2.5 text-[11px] text-muted-foreground">
                         <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5 text-primary" />
                         <span>
-                          Cần chọn ít nhất {MIN_WORDS_FOR_PERSONAL_TEST} từ khác
+                          Cần chọn ít nhất {minimum} từ khác
                           nhau để bắt đầu học.
                         </span>
                       </div>

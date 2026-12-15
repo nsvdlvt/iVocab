@@ -11,6 +11,7 @@ import {
   ArrowUpRight,
   Mic,
   ClipboardCheck,
+  TextSearch,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
@@ -42,6 +43,7 @@ export function StudyModes({
   initialWords,
 }: StudyModesProps) {
   const [isComprehensiveOpen, setIsComprehensiveOpen] = useState(false);
+  const [lexico, setLexico] = useState(false);
   const modes: StudyMode[] = [
     {
       id: "flashcard",
@@ -97,9 +99,21 @@ export function StudyModes({
       title: "Tổng hợp",
       description: "Ôn tập và kiểm tra từ vựng qua Flashcards và 4 dạng bài tập tổng hợp.",
       icon: ClipboardCheck,
-      onClick: () => setIsComprehensiveOpen(true),
+      onClick: () => { setLexico(false); setIsComprehensiveOpen(true); },
       iconStyle:
         "bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border-indigo-500/20",
+      badge: "AI",
+    });
+  }
+
+  if (basePath === "/u/vocabulary") {
+    modes.push({
+      id: "lexico",
+      title: "Lexico-Grammar",
+      description: "Luyện từ vựng và ngữ pháp nâng cao qua câu hỏi trắc nghiệm thích ứng với AI.",
+      icon: TextSearch,
+      onClick: () => { setLexico(true); setIsComprehensiveOpen(true); },
+      iconStyle: "bg-teal-500/10 text-teal-700 dark:text-teal-400 border-teal-500/20",
       badge: "AI",
     });
   }
@@ -126,7 +140,8 @@ export function StudyModes({
       </div>
       <div
         className={cn(
-          "grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6"
+          "grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3",
+          modes.length === 7 ? "xl:grid-cols-4" : "xl:grid-cols-6"
         )}
       >
         {modes.map((mode) => {
@@ -160,7 +175,7 @@ export function StudyModes({
                 <h3 className="text-sm font-semibold tracking-tight text-foreground transition-colors group-hover:text-primary">
                   {mode.title}
                 </h3>
-                <p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+                <p className="text-xs leading-relaxed text-muted-foreground">
                   {mode.description}
                 </p>
               </div>
@@ -197,6 +212,7 @@ export function StudyModes({
 
       {basePath === "/u/vocabulary" && (
         <VocabularySelectionDialog
+          lexico={lexico}
           open={isComprehensiveOpen}
           onOpenChange={setIsComprehensiveOpen}
           setId={setId}

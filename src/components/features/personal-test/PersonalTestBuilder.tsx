@@ -17,7 +17,6 @@ import {
   selectPriorityWordIdsToCap,
   suggestTestTitle,
 } from "@/lib/personal-test/vocabulary-selection";
-import { getPersonalTestFlashcardsStorageKey } from "@/lib/personal-test/flashcard-session";
 
 interface PersonalTestBuilderProps {
   selectableSets: SelectableVocabSet[];
@@ -288,6 +287,7 @@ export function PersonalTestBuilder({
     }
   };
 
+  const startId=useRef("");
   const handleGenerate = async () => {
     if (isGenerating) return;
     setGenerationError(null);
@@ -302,6 +302,8 @@ export function PersonalTestBuilder({
         headers: { "Content-Type": "application/json" },
         signal: controller.signal,
         body: JSON.stringify({
+          sessionId:startId.current ||= crypto.randomUUID(),
+          sourceSetId:selectedRecords[0].set_id,
           title: effectiveTitle.trim(),
           vocabularyIds: selectedRecords.map((r) => r.id),
         }),
@@ -316,20 +318,9 @@ export function PersonalTestBuilder({
         return;
       }
 
-      if (json.testId && Array.isArray(json.metadata?.flashcards)) {
-        try {
-          window.sessionStorage.setItem(
-            getPersonalTestFlashcardsStorageKey(json.testId),
-            JSON.stringify(json.metadata.flashcards)
-          );
-        } catch {
-          // Ignore sessionStorage quota/privacy mode errors
-        }
-      }
-
-      toast.success("Đã tạo bài kiểm tra cá nhân thành công!");
-      onSuccess?.(json.testId);
-      router.push(`/u/personal-test/${json.testId}`);
+      startId.current="";
+      onSuccess?.(json.sessionId);
+      router.push("/u/practice/"+json.sessionId);
     } catch (err) {
       if (err instanceof Error && err.name === "AbortError") {
         toast.info("Đã hủy yêu cầu tạo bài kiểm tra.");
