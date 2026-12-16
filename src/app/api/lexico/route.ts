@@ -18,7 +18,7 @@ const planSchema=z.object({
     weak:z.string().max(60),avoid:z.array(z.string().max(800)).max(10),mistakes:z.array(z.string().max(400)).max(3)
 })
 const request=z.discriminatedUnion("action",[
-  z.object({action:z.literal("batch"),prefetch:z.boolean(),items:z.array(z.object({id,plan:planSchema})).length(batchSize)}),
+  z.object({action:z.literal("batch"),prefetch:z.boolean(),items:z.array(z.object({id,plan:planSchema})).min(1).max(batchSize)}),
   z.object({action:z.literal("generate"),id,prefetch:z.boolean(),plan:planSchema}),
   z.object({action:z.literal("grade"),id,selected:optionId}),
   z.object({action:z.literal("explain"),id})
@@ -62,7 +62,7 @@ export async function POST(req:Request){
     if(body.action==="batch"){
       const ids=body.items.map(i=>i.id)
       const vocabulary=[...new Set(body.items.flatMap(i=>i.plan.ids))]
-      if(new Set(ids).size!==batchSize || vocabulary.length>100)throw new Problem(400,"Nhóm câu hỏi không hợp lệ.")
+      if(new Set(ids).size!==ids.length || vocabulary.length>100)throw new Problem(400,"Nhóm câu hỏi không hợp lệ.")
       const {words,unauthorizedIds}=await PersonalTestRepository.getVerifiedSelectedWordsForUser(user.id,vocabulary)
       if(unauthorizedIds.length)throw new Problem(403,"Không thể truy cập từ đã chọn.")
       const jobs=body.items.map(({plan})=>{
@@ -114,7 +114,7 @@ export async function POST(req:Request){
           }catch(e){
             const info=classifyError(e)
             metric("batchError",{requestId,code:info.code})
-            send({type:"error",error:info.error,code:info.code})
+            send({type:"error",error:info.error,code:info.code,requestId})
           }finally{if(!abort.signal.aborted)controller.close()}
         },
         cancel(){abort.abort()}

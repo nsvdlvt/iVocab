@@ -42,7 +42,9 @@ it("refuses a changed answer when the atomic update does not match",async()=>{
   expect(mocks.query).toHaveBeenCalledWith(expect.stringContaining("selected is null or selected=$3"),["owner",id,"A"])
 })
 it("delivers upstream text through the handler and browser decoder before completion",async()=>{
-  vi.stubEnv("OPENROUTER_API_KEY","fixture")
+  vi.stubEnv("CLOUDFLARE_ACCOUNT_ID","account")
+  vi.stubEnv("CLOUDFLARE_API_TOKEN","fixture")
+  vi.stubEnv("CLOUDFLARE_AI_BASE_URL","")
   const payload={plan,word:"mitigate",sentence:"They can ___ the impact.",correct_option_id:"A",
     options:[{id:"A",text:"mitigate",meaning:"giảm nhẹ",error:"none"}]}
   mocks.query.mockResolvedValueOnce({rows:[{payload,selected:"A"}]}).mockResolvedValue({rows:[]})
@@ -74,7 +76,9 @@ it("classifies missing database schema as 500 DB_SCHEMA_MISSING with requestId",
   expect(typeof body.requestId).toBe("string")
 })
 it("classifies upstream AI auth failure as 502 AI_AUTH_FAILED instead of 503",async()=>{
-  vi.stubEnv("OPENROUTER_API_KEY","fixture")
+  vi.stubEnv("CLOUDFLARE_ACCOUNT_ID","account")
+  vi.stubEnv("CLOUDFLARE_API_TOKEN","fixture")
+  vi.stubEnv("CLOUDFLARE_AI_BASE_URL","")
   mocks.verify.mockResolvedValueOnce({words:[{id,word:"mitigate",meaning:"giảm nhẹ"}],unauthorizedIds:[]})
   const release=vi.fn()
   const query=vi.fn(async(sql:string)=>({rows:sql.includes("bool_or")?[{total:0,busy:false}]:[]}))
@@ -113,7 +117,9 @@ it("returns ten saved questions in requested order without keys or a new AI requ
 })
 
 it("streams and saves 6 + 2 + 1 verified questions even when the last slot fails",async()=>{
-  vi.stubEnv("OPENROUTER_API_KEY","fixture")
+  vi.stubEnv("CLOUDFLARE_ACCOUNT_ID","account")
+  vi.stubEnv("CLOUDFLARE_API_TOKEN","fixture")
+  vi.stubEnv("CLOUDFLARE_AI_BASE_URL","")
   const items=Array.from({length:10},()=>({id:crypto.randomUUID(),plan}))
   mocks.verify.mockResolvedValueOnce({words:[{id,word:"mitigate",meaning:"giảm nhẹ"}],unauthorizedIds:[]})
   const query=vi.fn(async(sql:string)=>({rows:sql.includes("bool_or")?[{total:0,busy:false}]:[]}))
@@ -141,8 +147,7 @@ it("streams and saves 6 + 2 + 1 verified questions even when the last slot fails
   replies.push({}, {})
   const fetcher=vi.fn(async()=>{
     const content=JSON.stringify(replies.shift())
-    const data={choices:[{delta:{content},finish_reason:"stop"}]}
-    return new Response("data: "+JSON.stringify(data)+"\n\ndata: [DONE]\n\n",{headers:{"Content-Type":"text/event-stream"}})
+    return Response.json({choices:[{message:{content},finish_reason:"stop"}]})
   })
   vi.stubGlobal("fetch",fetcher)
   const response=await POST(new Request("http://localhost/api/lexico",{

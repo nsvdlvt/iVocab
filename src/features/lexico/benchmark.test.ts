@@ -1,7 +1,34 @@
 import {it,vi,expect} from "vitest"
-import {generate} from "./engine"
+import {generate,generateBatch} from "./engine"
 import {analyze} from "./analysis"
 import {deduplicateSelectedVocabulary,type SelectableVocabularyWord} from "@/lib/personal-test/vocabulary-selection"
+
+it.skipIf(process.env.LEXICO_BATCH_BENCH!=="1")("Cloudflare generates and reviews a live batch and streams feedback",async()=>{
+  const samples=[
+    ["mitigate","giảm nhẹ"],["reluctance","sự miễn cưỡng"],["rectify","chấn chỉnh"],
+    ["briskly","nhanh nhẹn"],["rampant","tràn lan"],["rapport","sự hòa hợp"],
+    ["blunt","thẳng thừng"],["replicate","sao chép"],["scrutiny","sự xem xét kỹ lưỡng"],["anchor","neo giữ"]
+  ]
+  const words=deduplicateSelectedVocabulary(samples.map(([word,meaning],i)=>({
+    id:String(i),word,meaning,set_id:"sample",set_title:"sample"
+  } as SelectableVocabularyWord)))
+  const start=Date.now()
+  const questions=await generateBatch(words.map(target=>({target,plan:{
+    difficulty:3,focus:"Collocations",ids:[],weak:"",avoid:[],mistakes:[]
+  }})),AbortSignal.timeout(135000),async slots=>{
+    console.info("Verified",slots.length,"after",Date.now()-start,"ms")
+  })
+  expect(questions.length).toBeGreaterThan(0)
+  const q=questions[0]
+  for(const selected of [q.correct_option_id,q.options.find(o=>o.id!==q.correct_option_id)!.id]){
+    const sections=new Set<string>()
+    await analyze(q,selected,AbortSignal.timeout(45000),e=>{
+      if(e.type==="delta" && e.text.trim())sections.add(e.section)
+    })
+    expect([...sections].sort()).toEqual(selected===q.correct_option_id?["translation"]:["corrected_sentence","mistake_analysis","translation"])
+  }
+  expect(questions).toHaveLength(10)
+},230000)
 
 // Opt in with LEXICO_BENCH=1. Only synthetic vocabulary is sent. Review printed samples for linguistic quality.
 it.skipIf(process.env.LEXICO_BENCH!=="1")("cold and warm provider samples",async()=>{

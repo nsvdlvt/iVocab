@@ -5,7 +5,7 @@ import {ArrowRight,CheckCircle2,CircleX,Loader2,LogOut,RefreshCw,TextSearch} fro
 import {Button} from "@/components/ui/button"
 import {cn} from "@/lib/utils"
 import {formatCompactMeaning} from "@/lib/learning/distractor-generator"
-import {chooseBatch,prefetchAt,stats} from "./adaptive"
+import {batchSize,chooseBatch,prefetchAt,stats} from "./adaptive"
 import {SessionSummary} from "./SessionSummary"
 import {AnswerFeedback} from "./AnswerFeedback"
 import {readBatch,readEvents,type Feedback,type Target,type Question,type Plan,type Grade,type Attempt} from "./protocol"
@@ -208,7 +208,7 @@ export function Practice({targets,back}:{targets:Target[],back:string}){
             setAdvanced(n=>n+1)
           }}}>{!ready&&!generationError?<><Spinner/>Đang tải nhóm tiếp theo</>:<>Câu tiếp theo<ArrowRight/></>}</Button>
       </div>}
-      {generationError?<div role="alert" className="space-y-2"><p>{generationError}</p><Button variant="outline" onClick={()=>setRetry(r=>r+1)}><RefreshCw/>Thử lại nhóm câu hỏi</Button></div>:!q&&<div role="status" className="flex items-center gap-2"><Spinner/>Đang tạo và kiểm tra 10 câu hỏi…</div>}
+      {generationError?<div role="alert" className="space-y-2"><p>{generationError}</p><Button variant="outline" onClick={()=>setRetry(r=>r+1)}><RefreshCw/>Thử lại nhóm câu hỏi</Button></div>:!q&&<div role="status" className="flex items-center gap-2"><Spinner/>Đang tạo và kiểm tra {Math.min(batchSize,subset.length)} câu hỏi…</div>}
     </>}
   </section>
 }

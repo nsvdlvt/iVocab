@@ -63,7 +63,7 @@ export function chooseBatch(targets:Target[],history:Attempt[],focus:string[],re
   const recent=remaining.map(c=>c.question.sentence)
   const plans:Plan[]=[]
   const usedTopics=new Set(remaining.map(c=>c.plan.focus))
-  for(let i=0;i<batchSize;i++){
+  for(let i=0;i<Math.min(batchSize,targets.length);i++){
     if(blocked.size>=targets.length)blocked.clear()
     const pool=targets.filter(t=>!blocked.has(t.ids[0]))
     const plan=choose(pool,history,focus)

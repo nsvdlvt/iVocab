@@ -61,9 +61,15 @@ it("rejects unlabelled, duplicate, missing fields and malformed diagnostics",()=
 function sse(text:string,finish=false){
   return new TextEncoder().encode("data: "+JSON.stringify({choices:[{delta:{content:text},finish_reason:finish?"stop":null}]})+"\n\n"+(finish?"data: [DONE]\n\n":""))
 }
+function jsonReply(value:unknown,finish="stop"){
+  const content=typeof value==="string"?value:JSON.stringify(value)
+  return Response.json({choices:[{message:{content},finish_reason:finish}]})
+}
 function mockProvider(){
   vi.stubEnv("OPENROUTER_API_KEY","fixture")
-  vi.stubEnv("OPENROUTER_LEXICO_FALLBACK_MODEL","")
+  vi.stubEnv("CLOUDFLARE_ACCOUNT_ID","account")
+  vi.stubEnv("CLOUDFLARE_API_TOKEN","fixture")
+  vi.stubEnv("CLOUDFLARE_AI_BASE_URL","")
   const fetcher=vi.fn()
   vi.stubGlobal("fetch",fetcher)
   return fetcher
@@ -74,12 +80,12 @@ it("checks complete slots from a truncated batch and requests only the missing s
   const first={...q,slot:1,sentence:q.sentence+' The report mentioned "} case".'}
   const second={...q,slot:2}
   const verdict=(slot:number)=>({slot,valid:true,acceptable:["B"],reason:""})
-  const send=(data:Uint8Array)=>fetcher.mockResolvedValueOnce(new Response(new TextDecoder().decode(data),{headers:{"Content-Type":"text/event-stream"}}))
+  const send=(value:unknown,finish="stop")=>fetcher.mockResolvedValueOnce(jsonReply(value,finish))
   const partial='{"items":['+JSON.stringify(first)+',{"slot":2,"options":[{"id":"A"},'
-  send(sse(partial))
-  send(sse(JSON.stringify({items:[verdict(1)]})))
-  send(sse(JSON.stringify({items:[second]}),true))
-  send(sse(JSON.stringify({items:[verdict(2)]}),true))
+  send(partial,"length")
+  send({items:[verdict(1)]})
+  send({items:[second]})
+  send({items:[verdict(2)]})
   const ready:number[]=[]
   const result=await generateBatch([1,2].map(()=>({target,plan})),new AbortController().signal,
     async slots=>{ready.push(...slots.map(s=>s.index))})
@@ -87,14 +93,15 @@ it("checks complete slots from a truncated batch and requests only the missing s
   expect(ready).toEqual([0,1])
   expect(fetcher.mock.calls.map(call=>JSON.parse(JSON.parse(call[1].body).messages[1].content).items.map((item:{slot:number})=>item.slot))).toEqual([[1,2],[1],[2],[2]])
 })
-it("retries an empty question stream once as JSON and still verifies the answer",async()=>{
+it("uses only Cloudflare even with a router key and falls back on empty JSON",async()=>{
   const fetcher=mockProvider()
-  fetcher.mockResolvedValueOnce(new Response(sse("",true),{headers:{"Content-Type":"text/event-stream"}}))
+  fetcher.mockResolvedValueOnce(jsonReply(""))
     .mockResolvedValueOnce(Response.json({choices:[{message:{content:JSON.stringify(q)},finish_reason:"stop"}]}))
-    .mockResolvedValueOnce(new Response(sse(JSON.stringify({acceptable:["B"],valid:true,reason:""}),true),{headers:{"Content-Type":"text/event-stream"}}))
+    .mockResolvedValueOnce(jsonReply({acceptable:["B"],valid:true,reason:""}))
   const [word]=deduplicateSelectedVocabulary([{id:"one",word:q.word,meaning:q.meaning} as SelectableVocabularyWord])
   expect((await generate(word,plan,new AbortController().signal)).correct_option_id).toBe("B")
-  expect(fetcher.mock.calls.map(call=>JSON.parse(call[1].body).stream)).toEqual([true,false,true])
+  expect(fetcher.mock.calls.map(call=>JSON.parse(call[1].body).stream)).toEqual([false,false,false])
+  for(const [url] of fetcher.mock.calls)expect(String(url)).toBe("https://api.cloudflare.com/client/v4/accounts/account/ai/v1/chat/completions")
 })
 it("does not replay interrupted translation text",async()=>{
   const fetcher=mockProvider()
@@ -124,7 +131,7 @@ it("streams actual SDK deltas before upstream ends and keeps diagnostics private
 it("regenerates on ambiguity before exposing a question",async()=>{
   const fetcher=mockProvider()
   for(const item of [q,{acceptable:["A","B"],valid:false,reason:"ambiguous"},q,{acceptable:["B"],valid:true,reason:""}])
-    fetcher.mockResolvedValueOnce(new Response(sse(JSON.stringify(item),true),{headers:{"Content-Type":"text/event-stream"}}))
+    fetcher.mockResolvedValueOnce(jsonReply(item))
   const [word]=deduplicateSelectedVocabulary([{id:"one",word:q.word,meaning:q.meaning} as SelectableVocabularyWord])
   const result=await generate(word,plan,new AbortController().signal)
   expect(result.correct_option_id).toBe("B")
@@ -144,8 +151,8 @@ it("normalizes extra underscores and distractor error aliases during generation"
     ]
   }
   fetcher
-    .mockResolvedValueOnce(new Response(sse(JSON.stringify(messy),true),{headers:{"Content-Type":"text/event-stream"}}))
-    .mockResolvedValueOnce(new Response(sse(JSON.stringify({acceptable:["B"],valid:true,reason:""}),true),{headers:{"Content-Type":"text/event-stream"}}))
+    .mockResolvedValueOnce(jsonReply(messy))
+    .mockResolvedValueOnce(jsonReply({acceptable:["B"],valid:true,reason:""}))
   const [word]=deduplicateSelectedVocabulary([{id:"one",word:q.word,meaning:q.meaning} as SelectableVocabularyWord])
   const result=await generate(word,plan,new AbortController().signal)
   expect(result.sentence).toBe("Only then could they ___ the impact of the drought.")
@@ -197,7 +204,8 @@ it("plans ten slots without treating queued words as completed",()=>{
   const next=chooseBatch(deck,past,[],remaining)
   expect(new Set([...first,...next].map(p=>p.ids[0])).size).toBe(20)
   expect(next[0].difficulty).toBe(1)
-  expect(chooseBatch(deck.slice(0,1),[],[])).toHaveLength(10)
+  expect(chooseBatch(deck.slice(0,1),[],[])).toHaveLength(1)
+  expect(chooseBatch(deck.slice(0,3),[],[])).toHaveLength(3)
 })
 
 it("generates ten questions in one prompt, verifies independently, repairs only the rejected slot",async()=>{
@@ -206,7 +214,7 @@ it("generates ten questions in one prompt, verifies independently, repairs only 
   const draft=Array.from({length:10},(_,i)=>({...q,slot:i+1,sentence:q.sentence+" Case "+i}))
   const reviews=draft.map(({slot})=>({slot,valid:slot!==5,acceptable:["B"],reason:""}))
   for(const items of [draft,reviews,[draft[4]],[{...reviews[4],valid:true}]]){
-    fetcher.mockResolvedValueOnce(new Response(sse(JSON.stringify({items}),true),{headers:{"Content-Type":"text/event-stream"}}))
+    fetcher.mockResolvedValueOnce(jsonReply({items}))
   }
   const questions=await generateBatch(draft.map(()=>({target,plan})),new AbortController().signal)
   expect(questions.map(c=>c.sentence)).toEqual(draft.map(c=>c.sentence))
