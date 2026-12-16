@@ -63,10 +63,45 @@ function sse(text:string,finish=false){
 }
 function mockProvider(){
   vi.stubEnv("OPENROUTER_API_KEY","fixture")
+  vi.stubEnv("OPENROUTER_LEXICO_FALLBACK_MODEL","")
   const fetcher=vi.fn()
   vi.stubGlobal("fetch",fetcher)
   return fetcher
 }
+it("checks complete slots from a truncated batch and requests only the missing slot",async()=>{
+  const fetcher=mockProvider()
+  const [target]=deduplicateSelectedVocabulary([{id:"one",word:q.word,meaning:q.meaning} as SelectableVocabularyWord])
+  const first={...q,slot:1,sentence:q.sentence+' The report mentioned "} case".'}
+  const second={...q,slot:2}
+  const verdict=(slot:number)=>({slot,valid:true,acceptable:["B"],reason:""})
+  const send=(data:Uint8Array)=>fetcher.mockResolvedValueOnce(new Response(new TextDecoder().decode(data),{headers:{"Content-Type":"text/event-stream"}}))
+  const partial='{"items":['+JSON.stringify(first)+',{"slot":2,"options":[{"id":"A"},'
+  send(sse(partial))
+  send(sse(JSON.stringify({items:[verdict(1)]})))
+  send(sse(JSON.stringify({items:[second]}),true))
+  send(sse(JSON.stringify({items:[verdict(2)]}),true))
+  const ready:number[]=[]
+  const result=await generateBatch([1,2].map(()=>({target,plan})),new AbortController().signal,
+    async slots=>{ready.push(...slots.map(s=>s.index))})
+  expect(result.map(item=>item.sentence)).toEqual([first.sentence,second.sentence])
+  expect(ready).toEqual([0,1])
+  expect(fetcher.mock.calls.map(call=>JSON.parse(JSON.parse(call[1].body).messages[1].content).items.map((item:{slot:number})=>item.slot))).toEqual([[1,2],[1],[2],[2]])
+})
+it("retries an empty question stream once as JSON and still verifies the answer",async()=>{
+  const fetcher=mockProvider()
+  fetcher.mockResolvedValueOnce(new Response(sse("",true),{headers:{"Content-Type":"text/event-stream"}}))
+    .mockResolvedValueOnce(Response.json({choices:[{message:{content:JSON.stringify(q)},finish_reason:"stop"}]}))
+    .mockResolvedValueOnce(new Response(sse(JSON.stringify({acceptable:["B"],valid:true,reason:""}),true),{headers:{"Content-Type":"text/event-stream"}}))
+  const [word]=deduplicateSelectedVocabulary([{id:"one",word:q.word,meaning:q.meaning} as SelectableVocabularyWord])
+  expect((await generate(word,plan,new AbortController().signal)).correct_option_id).toBe("B")
+  expect(fetcher.mock.calls.map(call=>JSON.parse(call[1].body).stream)).toEqual([true,false,true])
+})
+it("does not replay interrupted translation text",async()=>{
+  const fetcher=mockProvider()
+  fetcher.mockResolvedValueOnce(new Response(sse("Chỉ khi ấy"),{headers:{"Content-Type":"text/event-stream"}}))
+  await expect(analyze(q,"B",new AbortController().signal,()=>{})).rejects.toMatchObject({code:"AI_INVALID_RESPONSE"})
+  expect(fetcher).toHaveBeenCalledTimes(1)
+})
 it("streams actual SDK deltas before upstream ends and keeps diagnostics private",async()=>{
   const fetcher=mockProvider()
   let source!:ReadableStreamDefaultController<Uint8Array>
