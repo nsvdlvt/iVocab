@@ -29,10 +29,13 @@ import { formatDistanceStrict } from "date-fns";
 import { vi } from "date-fns/locale";
 
 interface TestResultProps {
-  test: PersonalTestRecord;
-  attempt: PersonalTestAttemptRecord;
+  test: Pick<PersonalTestRecord, "title">;
+  attempt: Pick<PersonalTestAttemptRecord, "mode" | "started_at" | "completed_at">;
   grading: OverallGradingResult;
-  onRetry: () => void;
+  onRetry?: () => void;
+  primaryAction?: React.ReactNode;
+  wordCount?: number;
+  embedded?: boolean;
   backHref?: string;
   backLabel?: string;
   retryLabel?: string;
@@ -43,6 +46,9 @@ export function TestResult({
   attempt,
   grading,
   onRetry,
+  primaryAction,
+  wordCount,
+  embedded,
   backHref = "/u/personal-test",
   backLabel = "Quay về danh sách",
   retryLabel = "Làm lại bài thi",
@@ -56,15 +62,19 @@ export function TestResult({
           new Date(attempt.completed_at),
           { locale: vi }
         )
-      : "1 phút";
+      : "Chưa ghi nhận";
+
+  const missed = grading.questionResults.filter(q => !q.isCorrect);
+  const weakWords = [...new Set(missed.map(q => q.targetWord || q.correctAnswer).filter(Boolean))];
+  const topics = [...new Set(missed.map(q => q.grammarTopic).filter(Boolean))];
 
   const isGreatScore = grading.score >= 80;
   const isPassScore = grading.score >= 50;
 
   return (
-    <div className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 space-y-8 max-w-5xl mx-auto">
+    <div className={cn("min-w-0 space-y-8 max-w-5xl mx-auto [overflow-wrap:anywhere]", !embedded && "flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8")}>
       {/* 9.1 Summary Hero Header */}
-      <div className="rounded-3xl border border-primary/20 bg-linear-to-b from-primary/10 via-amber-500/5 to-card p-6 sm:p-8 text-center space-y-6 shadow-xs">
+      <div className="rounded-3xl border border-primary/20 bg-linear-to-b from-primary/10 via-amber-500/5 to-card p-4 sm:p-8 text-center space-y-6 shadow-xs">
         <div className="inline-flex h-20 w-20 items-center justify-center rounded-3xl bg-primary text-primary-foreground shadow-lg">
           <Trophy className="h-10 w-10 fill-current" />
         </div>
@@ -72,6 +82,7 @@ export function TestResult({
         <div className="space-y-2 max-w-lg mx-auto">
           <Badge className="bg-primary/20 text-primary border-primary/30 text-xs font-semibold">
             {attempt.mode === "practice" ? "Chế độ Luyện tập" : "Chế độ Thi thử"}
+            {wordCount !== undefined && ` · ${wordCount} từ · ${grading.setSummaries.length} set`}
           </Badge>
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-foreground">
             {test.title}
@@ -142,7 +153,8 @@ export function TestResult({
 
         {/* 9.5 Actions */}
         <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-          <Button
+          {primaryAction}
+          {onRetry && <Button
             type="button"
             variant="default"
             size="lg"
@@ -151,7 +163,7 @@ export function TestResult({
           >
             <RotateCcw className="h-4 w-4" />
             <span>{retryLabel}</span>
-          </Button>
+          </Button>}
 
           <Button
             type="button"
@@ -179,6 +191,15 @@ export function TestResult({
 
       {activeTab === "summary" ? (
         <div className="space-y-6">
+          {embedded && weakWords.length > 0 && (
+            <section className="space-y-3 rounded-2xl border border-amber-500/25 bg-amber-500/5 p-4">
+              <h3 className="flex items-center gap-2 font-semibold"><BookOpen className="size-5 text-amber-600 dark:text-amber-400"/>Từ cần ôn lại</h3>
+              <div className="flex flex-wrap gap-2">
+                {weakWords.map(word => <span key={word} className="max-w-full rounded-lg bg-amber-500/15 px-2 py-1 text-sm font-medium">{word}</span>)}
+              </div>
+              {topics.length > 0 && <p className="text-sm"><strong>Ngữ pháp cần ôn</strong> · {topics.join(", ")}</p>}
+            </section>
+          )}
           {/* 9.2 Set Performance Breakdown */}
           {grading.setSummaries.length > 1 && (
             <div className="space-y-4">
@@ -260,7 +281,7 @@ export function TestResult({
             if (incorrectQuestions.length === 0) return null;
             return (
               <div className="space-y-4">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <XCircle className="h-5 w-5 text-destructive" />
                     <h3 className="text-lg font-bold text-foreground">

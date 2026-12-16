@@ -57,6 +57,17 @@ it("restores drafts, reveals only submitted keys, gates continuation and grades 
       advance(p,i,"submit",structuredClone(p.sets[i].progress))
       expect(()=>advance(p,i,"save",{...p.sets[i].progress,answers:{}})).toThrow()
     }
+    p=JSON.parse(JSON.stringify(p))
+    const progress=p.sets[i].progress
+    expect(progress.stage).toBe(5)
+    expect(p.sets[i].result).toBeUndefined()
+    expect(p.overall).toBeUndefined()
+    expect(()=>advance(p,i,"next",progress)).toThrow()
+    expect(()=>advance(p,i,"submit",progress)).toThrow()
+    const learn={totalWords:15,totalQuestions:31,correctCount:30,wrongCount:1}
+    expect(()=>advance(p,i,"submit",{...progress,learn:{...learn,totalWords:1}})).toThrow()
+    advance(p,i,"submit",{...progress,learn})
+    expect(p.sets[i].progress.stage).toBe(6)
     expect(p.sets[i].result?.score).toBe(100)
     expect(canGenerate(p,i+1,false)).toBe(false)
     if(i<2)advance(p,i,"next",p.sets[i].progress)

@@ -4,11 +4,15 @@ import { getQuestionKey, gradeVocabeeTest } from "@/lib/personal-test/vocabee-te
 import type { VocabeeTestSet, OverallGradingResult, LexicoGrammarItem } from "@/types/vocabee-test"
 import type { SetDraft } from "@/lib/personal-test/ai-generator"
 
-export const stages=["Flashcards","Matching","Sentence Completion","Lexico-Grammar","Cloze Test","Kết quả"]
+export const stages=["Flashcards","Matching","Sentence Completion","Lexico-Grammar","Cloze Test","Learn","Kết quả"]
 export const labels={pending:"Chưa mở khóa",generating:"Đang tạo bài",validating:"Đang kiểm tra",ready:"Sẵn sàng",in_progress:"Đang học",completed:"Hoàn thành",failed:"Lỗi tạo bài"}
 const position=z.number().int().min(0).max(100)
 export const progressSchema=z.object({
-  stage:position.max(4), question:position,
+  stage:position.max(5), question:position,
+  learn:z.object({
+    totalWords:position.min(1), totalQuestions:z.number().int().positive(),
+    correctCount:z.number().int().nonnegative(), wrongCount:z.number().int().nonnegative()
+  }).optional(),
   answers:z.record(z.string().max(100),z.string().max(500)),
   index:position, flipped:z.boolean(), filter:z.enum(["all","not_remembered"]),
   showCompletion:z.boolean(), shuffledIds:z.array(z.string()).max(15).nullable(),
@@ -19,10 +23,10 @@ export type Progress=z.infer<typeof progressSchema>
 export type Bucket={
   id:string,words:DeduplicatedTargetWord[],status:keyof typeof labels,
   progress:Progress, checked:number, result?:OverallGradingResult, content?:VocabeeTestSet,
-  updated:string, generated?:string, lease?:string, expires?:number,
+  updated:string, started?:string, generated?:string, lease?:string, expires?:number,
   draft?:Pick<SetDraft,"partA"|"sentence"|"cloze"> & {accepted:[number,LexicoGrammarItem][]}
 }
-export type Plan={version:1,title:string,source:string,active:number,revision:number,sets:Bucket[],overall?:OverallGradingResult,lastWrite?:string}
+export type Plan={version:1,created?:string,title:string,source:string,active:number,revision:number,sets:Bucket[],overall?:OverallGradingResult,lastWrite?:string}
 
 export function plan(title:string,source:string,words:DeduplicatedTargetWord[]):Plan {
   return {version:1,title,source,active:0,revision:0,sets:distributeWordsIntoSets(words).map(words=>({
@@ -65,9 +69,16 @@ export function advance(p:Plan,i:number,action:"save"|"submit"|"next",next:Progr
   if(action==="next"){
     requireValid(b.result && p.sets[i+1])
     p.active++
+    p.sets[p.active].started=new Date().toISOString()
     return
   }
   requireValid(!b.result && next.stage<=b.checked+1 && (!next.stage || b.content))
+  const finishingLearn=action==="submit" && next.stage===5
+  if(finishingLearn){
+    const stats=next.learn
+    requireValid(b.checked===4 && stats && stats.totalWords===b.words.length &&
+      stats.totalQuestions===stats.correctCount+stats.wrongCount && stats.correctCount>=2*stats.totalWords)
+  }else requireValid(!next.learn)
   const ids=b.words.map(w=>w.sourceVocabularyIds[0])
   requireValid([...next.reviewed,...Object.keys(next.assessments),...next.shuffledIds??[]].every(id=>ids.includes(id)))
   requireValid(next.index<ids.length && (!next.shuffledIds || new Set(next.shuffledIds).size===ids.length))
@@ -95,12 +106,18 @@ export function advance(p:Plan,i:number,action:"save"|"submit"|"next",next:Progr
   if(next.stage)b.status="in_progress"
   if(action!=="submit")return
   requireValid(b.content && next.stage===b.checked+1 && b.progress.stage>0)
-  b.checked++
-  if(b.checked!==4)return
+  if(!finishingLearn){
+    b.checked++
+    if(b.checked===4){
+      next.stage=5
+      next.question=0
+    }
+    return
+  }
   const test={schema:"vocabee-test-v2" as const,title:p.title,total_sets:1,total_words:b.words.length,sets:[b.content]}
   b.result=gradeVocabeeTest(test,next.answers)
   b.status="completed"
-  next.stage=5
+  next.stage=6
   if(i+1===p.sets.length){
     const answers:Record<string,string>={}
     p.sets.forEach((set,j)=>{

@@ -8,7 +8,7 @@ export async function insert(user:string,id:string,sources:string[],state:Plan){
   return load(user,id)
 }
 export async function load(user:string,id:string):Promise<Plan>{
-  const {rows}=await db.query("select state from "+table+" where user_id=$1 and id=$2",[user,id])
+  const {rows}=await db.query("select state || jsonb_build_object('created',created_at) as state from "+table+" where user_id=$1 and id=$2",[user,id])
   if(!rows.length)throw new Error("missing")
   return rows[0].state
 }
@@ -16,8 +16,10 @@ export async function list(user:string,source:string|null){
   const {rows}=await db.query(`select id,updated_at,state->>'title' title,state->>'source' source,
     (state->>'active')::int active, jsonb_array_length(state->'sets') total,
     (select sum(jsonb_array_length(b->'words'))::int from jsonb_array_elements(state->'sets') b) words,
-    (select sum((b->>'checked')::int)::int from jsonb_array_elements(state->'sets') b) checked,
-    state->'sets'->((state->>'active')::int)->'progress'->>'stage' stage,
+    (select sum((b->>'checked')::int + case when b ? 'result' then 1 else 0 end)::int
+      from jsonb_array_elements(state->'sets') b) checked,
+    case when (state->'sets'->((state->>'active')::int)) ? 'result' then 6
+      else (state->'sets'->((state->>'active')::int)->'progress'->>'stage')::int end stage,
     completed_at is not null done from public.practice_sessions
     where user_id=$1 and ($2::text is null or $2=any(sources)) order by updated_at desc`,[user,source])
   return rows
@@ -27,7 +29,7 @@ export async function mutate(user:string,id:string,change:(state:Plan)=>boolean)
   const c=await db.connect()
   try{
     await c.query("begin")
-    const {rows}=await c.query("select state from "+table+" where user_id=$1 and id=$2 for update",[user,id])
+    const {rows}=await c.query("select state || jsonb_build_object('created',created_at) as state from "+table+" where user_id=$1 and id=$2 for update",[user,id])
     const state:Plan=rows[0]?.state
     if(!state)throw new Error("missing")
     const changed=change(state)

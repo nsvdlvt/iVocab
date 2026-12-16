@@ -189,3 +189,26 @@ Consolidated Vocabee's multi-workspace routing (`Choose Workspace`, `Vocabeer`, 
 10. Tests — 74 passed, 1 skipped in focused suites including 45-word progression, checkpoint retry, answer locks and review. Remote database and authenticated device tests unavailable.
 
 11. Production — npm run build -- --webpack passed (51 pages). Default Turbopack failed on a Windows pg junction. Focused suites now 75 passed, 1 skipped including unauthenticated route guards. Playwright HTTP timed out on localhost and 127.0.0.1. Apply supabase/migrations/20261215235000_practice_sessions.sql to iVocab before enabling this flow. The direct PostgreSQL connection returned ENOTFOUND twice. Live AI, refresh/login and cross-device persistence remain unverified.
+
+---
+
+# Bug Fix — Independent Lexico-Grammar HTTP 503
+
+### Root Cause
+1. When `OPENROUTER_API_KEY` is unset (the local `.env.local` configuration), `src/features/lexico/provider.ts` fell back to `getCloudflareModelsForFeature("grammar").slice(0, 2)`, which resolved exclusively to `@cf/openai/gpt-oss-20b` (since both `CLOUDFLARE_VOCAB_MODEL` and `CLOUDFLARE_FALLBACK_MODEL` were `@cf/openai/gpt-oss-20b`).
+2. `@cf/openai/gpt-oss-20b` repeatedly failed `candidate.parse` / `validLexicoKey` across all 3 generation attempts (placing the target word in the sentence instead of the `___` blank, emitting non-3-underscore blanks, duplicate options, or unmapped `error` tags), causing `generate()` in `src/features/lexico/engine.ts` to throw `Error("Unverified question")`.
+3. `src/app/api/lexico/route.ts` converted every non-`Problem` exception into HTTP `503` with `"Không thể kết nối dịch vụ luyện tập. Hãy thử lại."` without server-side error logging.
+
+### Implemented Fixes
+- [provider.ts](file:///d:/1NSVD-ProjectWeb/iVocab/src/features/lexico/provider.ts): Prioritized `getCloudflareChatModel()` (`@cf/google/gemma-4-26b-a4b-it`, which passed 3/3 generation checks in 3.5–4.5s) ahead of `getCloudflareModelsForFeature("grammar")` when OpenRouter is not configured, reduced per-model stream timeout from 40s to 20s, and added typed `ProviderError` classification (`AI_AUTH_FAILED`, `AI_MODEL_UNAVAILABLE`, `AI_RATE_LIMIT`, `AI_PROVIDER_UNAVAILABLE`, `AI_TIMEOUT`, `AI_INVALID_RESPONSE`).
+- [engine.ts](file:///d:/1NSVD-ProjectWeb/iVocab/src/features/lexico/engine.ts): Normalized `_{3,}` blanks to `___`, case-normalized `topic`, mapped distractor `error` aliases, improved JSON extraction, added rejected-distractor feedback in `repair`, increased verification attempts to 4, and threw `ProviderError("AI_INVALID_RESPONSE", ..., 502, true)` instead of generic `Error`.
+- [analysis.ts](file:///d:/1NSVD-ProjectWeb/iVocab/src/features/lexico/analysis.ts): Allowed single-line `A: ... B: ... C: ... D: ...` option explanations in `parseFields.end()` and stripped optional JSON code fences.
+- [storage.ts](file:///d:/1NSVD-ProjectWeb/iVocab/src/features/lexico/storage.ts) & [route.ts](file:///d:/1NSVD-ProjectWeb/iVocab/src/app/api/lexico/route.ts): Added `code`, `retryable`, and `requestId` to structured error responses, classified PostgreSQL/auth/provider errors with accurate HTTP status codes, handled aborted client requests (`499`), and added structured server-side `console.error` diagnostics.
+- [LexicoSession.tsx](file:///d:/1NSVD-ProjectWeb/iVocab/src/features/lexico/LexicoSession.tsx): Safely handled non-JSON error responses in `post()`.
+
+### Verification
+- `npx tsc --noEmit`: **0 errors**.
+- `npx eslint` on all modified Lexico files: **0 errors**.
+- `npx vitest run src/features/lexico src/app/api/lexico`: **2 test files passed (18/18 tests passed, 1 benchmark skipped)**.
+- `npm run build`: **Succeeded** (51/51 static pages + dynamic/proxy routes).
+- Live Playwright E2E session (10 questions on `http://localhost:3000/u/vocabulary/vs_W4353RXA/lexico`): **30/30 `/api/lexico` requests returned HTTP 200**, real-time AI streaming explanations, deterministic grading, adaptive topic progression, mobile responsiveness (`375px`, zero horizontal overflow), and session summary all verified.

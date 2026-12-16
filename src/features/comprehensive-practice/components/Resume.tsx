@@ -28,8 +28,8 @@ export function Resume({source,onNew}:{source?:string,onNew?:()=>void}){
       {rows?.map(r=><Link key={r.id} href={"/u/practice/"+r.id} className="block rounded-xl border bg-card p-4 transition hover:border-primary focus-visible:ring-2">
         <div className="flex flex-wrap justify-between gap-2"><strong>{r.title}</strong>
         <span className="text-sm font-medium text-primary">{r.done?"Xem lại kết quả":"Tiếp tục bài đang học"}</span></div>
-        <p className="my-2 text-xs text-muted-foreground">{r.words} từ · Set {r.active+1}/{r.total} · {stages[r.stage]} · {Math.round(25*r.checked/r.total)}% · {new Date(r.updated_at).toLocaleString("vi-VN")}</p>
-        <Progress value={25*r.checked/r.total} aria-label="Tiến độ các phần đã nộp" />
+        <p className="my-2 text-xs text-muted-foreground">{r.words} từ · Set {r.active+1}/{r.total} · {stages[r.stage]} · {Math.round(20*r.checked/r.total)}% · {new Date(r.updated_at).toLocaleString("vi-VN")}</p>
+        <Progress value={20*r.checked/r.total} aria-label="Tiến độ các phần đã nộp" />
       </Link>)}
     </div>
   </section>

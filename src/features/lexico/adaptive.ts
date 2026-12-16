@@ -53,3 +53,28 @@ export function choose(targets:Target[],history:Attempt[],focusList:string[]=[])
   return {ids:pick.target.ids,difficulty,focus,weak,avoid,
     mistakes:related.map(a=>(confusion(a)+" "+category(a)+" "+a.topic).slice(0,400))}
 }
+
+export const batchSize=10
+export const prefetchAt=8
+
+// Rotate through the deck without inventing answers for pending questions.
+export function chooseBatch(targets:Target[],history:Attempt[],focus:string[],remaining:{plan:Plan,question:Attempt["question"]}[]=[]){
+  const blocked=new Set(remaining.map(c=>c.plan.ids[0]))
+  const recent=remaining.map(c=>c.question.sentence)
+  const plans:Plan[]=[]
+  const usedTopics=new Set(remaining.map(c=>c.plan.focus))
+  for(let i=0;i<batchSize;i++){
+    if(blocked.size>=targets.length)blocked.clear()
+    const pool=targets.filter(t=>!blocked.has(t.ids[0]))
+    const plan=choose(pool,history,focus)
+    if(usedTopics.has(plan.focus)){
+      plan.focus=focus.find(t=>!usedTopics.has(t)) ??
+        topics.find(t=>!usedTopics.has(t) && !history.slice(-3).some(a=>a.topic===t)) ?? plan.focus
+    }
+    usedTopics.add(plan.focus)
+    blocked.add(plan.ids[0])
+    plan.avoid=unique([...plan.avoid,...recent]).slice(-10)
+    plans.push(plan)
+  }
+  return plans
+}

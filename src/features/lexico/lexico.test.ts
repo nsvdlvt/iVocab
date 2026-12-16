@@ -1,7 +1,7 @@
 import {afterEach,expect,it,vi} from "vitest"
-import {choose,stats} from "./adaptive"
+import {choose,chooseBatch,stats} from "./adaptive"
 import {readEvents,type Attempt} from "./protocol"
-import {generate,grade,visible,type Stored} from "./engine"
+import {generate,generateBatch,grade,visible,type Stored} from "./engine"
 import {analyze,parseFields} from "./analysis"
 import {deduplicateSelectedVocabulary,type SelectableVocabularyWord} from "@/lib/personal-test/vocabulary-selection"
 
@@ -45,16 +45,18 @@ it("covers every target despite repeated mistakes",()=>{
   expect(new Set(history.map(a=>a.plan.ids[0])).size).toBe(3)
 })
 it("handles split bytes and rejects truncated NDJSON without losing the initial text",async()=>{
-  const input=JSON.stringify({type:"delta",text:"giảm nhẹ",index:0})+"\n"
+  const input=JSON.stringify({type:"delta",text:"giảm nhẹ",section:"translation"})+"\n"
   const events:unknown[]=[]
   const body=new ReadableStream({start(c){for(const b of new TextEncoder().encode(input))c.enqueue(Uint8Array.of(b));c.close()}})
   await expect(readEvents(body,e=>events.push(e))).rejects.toThrow()
   expect(events).toEqual([JSON.parse(input)])
 })
-it("rejects incomplete option explanations and malformed diagnostics",()=>{
-  const fields=parseFields(()=>{})
-  fields.push("A|B|C|A: ok|E|F|{}")
-  expect(fields.end).toThrow()
+it("rejects unlabelled, duplicate, missing fields and malformed diagnostics",()=>{
+  for(const text of ["A|B|C", "unexpected: field", "translation: abc\ntranslation: duplicate",
+    "mistake_analysis: explanation\ntranslation: sentence\ndiagnostic: {}",
+    "translation: abc\ndiagnostic: "+JSON.stringify(diagnostic)]){
+    expect(()=>{const fields=parseFields(()=>{}); fields.push(text);fields.end()}).toThrow()
+  }
 })
 function sse(text:string,finish=false){
   return new TextEncoder().encode("data: "+JSON.stringify({choices:[{delta:{content:text},finish_reason:finish?"stop":null}]})+"\n\n"+(finish?"data: [DONE]\n\n":""))
@@ -71,13 +73,15 @@ it("streams actual SDK deltas before upstream ends and keeps diagnostics private
   fetcher.mockResolvedValue(new Response(new ReadableStream({start(c){source=c}}),{headers:{"Content-Type":"text/event-stream"}}))
   const tokens:string[]=[]
   const result=analyze(q,"D",new AbortController().signal,e=>{if(e.type==="delta")tokens.push(e.text)})
-  const first=sse("Bạn chọn D")
+  const first=sse("mistake_analysis: Bạn chọn D")
   for(const byte of first) source.enqueue(Uint8Array.of(byte))
-  await vi.waitFor(()=>expect(tokens).toEqual(["Bạn chọn D"]))
+  await vi.waitFor(()=>expect(tokens).toEqual([q.sentence.replace("___","mitigate"),"Bạn chọn D"]))
   const req=JSON.parse(fetcher.mock.calls[0][1].body)
   expect(req.stream).toBe(true)
-  expect(JSON.parse(req.messages[1].content)).toMatchObject({selected:"D",correct:false,completed:q.sentence.replace("___","mitigate")})
-  source.enqueue(sse("|Dịch|Lý do|A: a\nB: b\nC: c\nD: d|Cấu trúc|Cách dùng|"+JSON.stringify(diagnostic),true))
+  expect(JSON.parse(req.messages[1].content)).toMatchObject({selected:"mitigating",key:"mitigate",completed:q.sentence.replace("___","mitigate")})
+  expect(req.max_tokens).toBe(480)
+  expect(req.messages[1].content).not.toContain("intensify")
+  source.enqueue(sse("\ntranslation: Dịch\ndiagnostic: "+JSON.stringify(diagnostic),true))
   source.close()
   expect(await result).toEqual(diagnostic)
   expect(tokens.join("")).not.toContain("confidence")
@@ -91,4 +95,88 @@ it("regenerates on ambiguity before exposing a question",async()=>{
   expect(result.correct_option_id).toBe("B")
   expect(fetcher).toHaveBeenCalledTimes(4)
   expect(JSON.parse(fetcher.mock.calls[1][1].body).messages[1].content).not.toContain("correct_option_id")
+})
+it("normalizes extra underscores and distractor error aliases during generation",async()=>{
+  const fetcher=mockProvider()
+  const messy={
+    ...q,
+    sentence:"Only then could they _____ the impact of the drought.",
+    options:[
+      {id:"A",text:"intensify",error:"noun_vs_adjective",meaning:"tăng cường"},
+      {id:"B",text:"mitigate",error:"none",meaning:"giảm nhẹ"},
+      {id:"C",text:"mitigated",error:"tense",meaning:"đã giảm nhẹ"},
+      {id:"D",text:"mitigating",error:"verb_pattern",meaning:"đang giảm nhẹ"}
+    ]
+  }
+  fetcher
+    .mockResolvedValueOnce(new Response(sse(JSON.stringify(messy),true),{headers:{"Content-Type":"text/event-stream"}}))
+    .mockResolvedValueOnce(new Response(sse(JSON.stringify({acceptable:["B"],valid:true,reason:""}),true),{headers:{"Content-Type":"text/event-stream"}}))
+  const [word]=deduplicateSelectedVocabulary([{id:"one",word:q.word,meaning:q.meaning} as SelectableVocabularyWord])
+  const result=await generate(word,plan,new AbortController().signal)
+  expect(result.sentence).toBe("Only then could they ___ the impact of the drought.")
+})
+it("uses explicit field names despite reordering and split tokens",()=>{
+  const chunks:Record<string,string>={}
+  const fields=parseFields(e=>{if(e.type==="delta")chunks[e.section]=(chunks[e.section]??"")+e.text})
+  for(const c of "translation: Dịch câu\r\ndiagnostic: "+JSON.stringify(diagnostic)+"\nmistake_analysis: Dùng **could** | động từ")fields.push(c)
+  expect(fields.end()).toEqual(diagnostic)
+  expect(chunks).toEqual({translation:"Dịch câu",mistake_analysis:"Dùng **could** | động từ"})
+})
+it("withholds English commentary and retries only the explanation in Vietnamese",async()=>{
+  const fetcher=mockProvider()
+  const original='mistake_analysis: "Mitigating" is incorrect. You should use the base form.\ntranslation: Họ có thể **giảm nhẹ** tác động.\ndiagnostic: '+JSON.stringify(diagnostic)
+  const correction="Sau **could** cần động từ nguyên mẫu nên dùng **mitigate**."
+  for(const text of [original,correction]){
+    fetcher.mockResolvedValueOnce(new Response(sse(text,true),{headers:{"Content-Type":"text/event-stream"}}))
+  }
+  const visible:Record<string,string>={}
+  const result=await analyze(q,"D",new AbortController().signal,e=>{
+    if(e.type==="delta")visible[e.section]=(visible[e.section]??"")+e.text
+  })
+  expect(visible.mistake_analysis).toBe(correction)
+  expect(visible.translation).toBe("Họ có thể **giảm nhẹ** tác động.")
+  expect(result).toEqual(diagnostic)
+  expect(fetcher).toHaveBeenCalledTimes(2)
+})
+it("requests only a translation for a correct choice",async()=>{
+  const fetcher=mockProvider()
+  fetcher.mockResolvedValueOnce(new Response(sse("Chỉ khi ấy họ mới có thể giảm tác động của hạn hán.",true),{headers:{"Content-Type":"text/event-stream"}}))
+  const events:unknown[]=[]
+  const result=await analyze(q,"B",new AbortController().signal,e=>events.push(e))
+  expect(result).toBeUndefined()
+  expect(events).toEqual([{type:"delta",section:"translation",text:"Chỉ khi ấy họ mới có thể giảm tác động của hạn hán."}])
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  const body=JSON.parse(fetcher.mock.calls[0][1].body)
+  expect(body.max_tokens).toBe(192)
+  expect(body.messages[0].content).not.toMatch(/diagnostic|mistake_analysis/)
+  expect(JSON.parse(body.messages[1].content)).toEqual({completed:q.sentence.replace("___","mitigate"),key:"mitigate"})
+})
+
+it("plans ten slots without treating queued words as completed",()=>{
+  const deck=Array.from({length:23},(_,i)=>({ids:[String(i)],level:1}))
+  const first=chooseBatch(deck,[],[])
+  expect(first).toHaveLength(10)
+  expect(new Set(first.map(p=>p.ids[0])).size).toBe(10)
+  const past=first.slice(0,7).map(plan=>({...attempt(),plan}))
+  const remaining=first.slice(7).map(plan=>({plan,question:visible("queued",q)}))
+  const next=chooseBatch(deck,past,[],remaining)
+  expect(new Set([...first,...next].map(p=>p.ids[0])).size).toBe(20)
+  expect(next[0].difficulty).toBe(1)
+  expect(chooseBatch(deck.slice(0,1),[],[])).toHaveLength(10)
+})
+
+it("generates ten questions in one prompt, verifies independently, repairs only the rejected slot",async()=>{
+  const fetcher=mockProvider()
+  const [target]=deduplicateSelectedVocabulary([{id:"one",word:q.word,meaning:q.meaning} as SelectableVocabularyWord])
+  const draft=Array.from({length:10},(_,i)=>({...q,slot:i+1,sentence:q.sentence+" Case "+i}))
+  const reviews=draft.map(({slot})=>({slot,valid:slot!==5,acceptable:["B"],reason:""}))
+  for(const items of [draft,reviews,[draft[4]],[{...reviews[4],valid:true}]]){
+    fetcher.mockResolvedValueOnce(new Response(sse(JSON.stringify({items}),true),{headers:{"Content-Type":"text/event-stream"}}))
+  }
+  const questions=await generateBatch(draft.map(()=>({target,plan})),new AbortController().signal)
+  expect(questions.map(c=>c.sentence)).toEqual(draft.map(c=>c.sentence))
+  const bodies=fetcher.mock.calls.map(call=>JSON.parse(JSON.parse(call[1].body).messages[1].content))
+  expect(bodies.map(b=>b.items.length)).toEqual([10,10,1,1])
+  expect(bodies[2].items[0].slot).toBe(5)
+  expect(JSON.stringify(bodies[1])).not.toContain("correct_option_id")
 })

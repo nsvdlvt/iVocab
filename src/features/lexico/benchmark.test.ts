@@ -19,7 +19,7 @@ it.skipIf(process.env.LEXICO_BENCH!=="1")("cold and warm provider samples",async
         let output=""
         const diagnostic=await analyze(q,q.options.find(o=>o.error!=="none")!.id,signal,e=>{if(e.type==="delta")output+=e.text})
         log(i?"warm":"cold",q.sentence,q.options,output,diagnostic)
-        if(!diagnostic.invalid) passed++
+        if(diagnostic && !diagnostic.invalid) passed++
       }catch{log("failed sample",i)}
     }
   }finally{spy.mockRestore()}
