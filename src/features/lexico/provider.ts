@@ -83,15 +83,19 @@ export async function complete(task:Task, system:string, input:unknown, signal:A
     throw new ProviderError("AI_AUTH_FAILED","Cloudflare Workers AI chưa được cấu hình.",502,false)
   }
   const client=new OpenAI({baseURL:getCloudflareBaseUrl(),apiKey:getCloudflareApiToken(),maxRetries:0})
-  const available=[...new Set([getCloudflareChatModel(),...getCloudflareModelsForFeature("grammar")])]
+  const grammar=getCloudflareModelsForFeature("grammar")
+  const chat=getCloudflareChatModel()
+  const available=[...new Set(task==="VERIFICATION"?[grammar[0],chat,...grammar]:[chat,...grammar])]
   const start = Date.now()
   let text = ""
   let lastError: ProviderError | null = null
   const jsonTask=task!=="EXPLANATION" && !emit
-  const batch=Array.isArray((input as {items?:unknown})?.items)
+  const items=(input as {items?:unknown})?.items
+  const batch=Array.isArray(items)
   for(const model of available){
     signal.throwIfAborted()
-    const timeout=AbortSignal.timeout((outputLimit??0)>1500 ? 45000 : 20000)
+    const largeTail=task==="GENERATION" && batch && items.length>10
+    const timeout=AbortSignal.timeout(largeTail?75000:(outputLimit??0)>1500 ? 45000 : 20000)
     const options={signal:AbortSignal.any([signal,timeout])}
     try {
       const params:OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming={

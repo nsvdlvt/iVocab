@@ -1,11 +1,11 @@
 "use client"
-import {useEffect,useRef,useState,useMemo} from "react"
+import {useEffect,useEffectEvent,useRef,useState,useMemo} from "react"
 import Link from "next/link"
 import {ArrowRight,CheckCircle2,CircleX,Loader2,LogOut,RefreshCw,TextSearch} from "lucide-react"
 import {Button} from "@/components/ui/button"
 import {cn} from "@/lib/utils"
 import {formatCompactMeaning} from "@/lib/learning/distractor-generator"
-import {batchSize,chooseBatch,prefetchAt,stats} from "./adaptive"
+import {batchLength,chooseBatch,shouldPrefetch,stats} from "./adaptive"
 import {SessionSummary} from "./SessionSummary"
 import {AnswerFeedback} from "./AnswerFeedback"
 import {readBatch,readEvents,type Feedback,type Target,type Question,type Plan,type Grade,type Attempt} from "./protocol"
@@ -56,51 +56,63 @@ export function Practice({targets,back}:{targets:Target[],back:string}){
   const last=history.at(-1)
   const answer=current && last?.question.id===current.question.id?last:undefined
   const ready=queue[1]
-  // Count advances, not incoming chunks. A partial delivery must not abort its own repairs.
   const [advanced,setAdvanced]=useState(0)
-  const [batch,setBatch]=useState({total:0,nextAt:0})
-  const need=advanced>=batch.nextAt
+  const [revision,wake]=useState(0)
+  const [loadingCount,setLoadingCount]=useState(batchLength(targets.length))
+  const reserved=useRef(new Set<string>())
+  const running=useRef(new Set<AbortController>())
+  const finished=!!answer && advanced+1===subset.length
 
-  useEffect(()=>()=>{analysis.current?.abort();grading.current?.abort()},[])
-  useEffect(()=>{
-    if(!need)return
+  function resetRequests(){
+    for(const controller of running.current)controller.abort()
+    running.current.clear()
+    reserved.current.clear()
+  }
+  useEffect(()=>()=>{resetRequests();analysis.current?.abort();grading.current?.abort()},[])
+
+  const requestBatch=useEffectEvent(async()=>{
+    if(summary || generationError || running.current.size>=2 ||
+       !shouldPrefetch(reserved.current.size,advanced,subset.length))return
+    const left=subset.filter(t=>!reserved.current.has(t.ids[0]))
+    if(!left.length)return
+    const items=chooseBatch(left,history,focus,queue).map(plan=>({id:crypto.randomUUID(),plan}))
+    const prefetch=reserved.current.size>0
     const controller=new AbortController()
     const {signal}=controller
-    const timer=setTimeout(async()=>{
-      setGenerationError("")
-      const prefetch=queue.length>0
-      const received=new Set<string>()
-      try{
-        const items=chooseBatch(subset,history,focus,queue).map(plan=>({id:crypto.randomUUID(),plan}))
-        const res=await post({action:"batch",items,prefetch},signal,"application/x-ndjson")
-        await readBatch(res,questions=>{
-          if(signal.aborted)return
-          const cards:Card[]=[]
-          for(const question of questions){
-            const item=items.find(i=>i.id===question.id)
-            if(!item||received.has(item.id))continue
-            received.add(item.id)
-            cards.push({question,plan:item.plan})
-          }
-          if(cards.length)setQueue(old=>[...old,...cards])
-        })
-        if(!received.size)throw Error("Chưa nhận được câu hỏi. Hãy thử lại.")
-      }catch(e){
-        if(!signal.aborted&&!received.size)setGenerationError(message(e))
-      }finally{
-        if(!signal.aborted && received.size){
-          // Keep every delivered question even if the connection drops mid-batch.
-          setBatch(old=>({
-            total:old.total+received.size,
-            nextAt:old.total+Math.min(prefetchAt,received.size)-1
-          }))
+    const received=new Set<string>()
+    running.current.add(controller)
+    for(const item of items)reserved.current.add(item.plan.ids[0])
+    setLoadingCount(items.length)
+    try{
+      const res=await post({action:"batch",items,prefetch},signal,"application/x-ndjson")
+      await readBatch(res,questions=>{
+        if(signal.aborted)return
+        const cards:Card[]=[]
+        for(const question of questions){
+          const item=items.find(i=>i.id===question.id)
+          if(!item||received.has(item.id))continue
+          received.add(item.id)
+          cards.push({question,plan:item.plan})
         }
+        if(cards.length)setQueue(old=>[...old,...cards])
+      })
+      if(!received.size)throw Error("Chưa nhận được câu hỏi. Hãy thử lại.")
+    }catch(e){
+      if(!signal.aborted&&!received.size)setGenerationError(message(e))
+    }finally{
+      if(!signal.aborted){
+        running.current.delete(controller)
+        for(const item of items)if(!received.has(item.id))reserved.current.delete(item.plan.ids[0])
+        if(received.size)wake(n=>n+1)
       }
-    },0)
-    return ()=>{clearTimeout(timer);controller.abort()}
-    // Snapshot progress when the threshold is crossed. Later answers inform the next batch.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[need,batch.total,subset,focus,retry])
+    }
+  })
+
+  // Moving to another question never cancels a stream that is still delivering cards.
+  useEffect(()=>{
+    const timer=setTimeout(()=>void requestBatch(),0)
+    return ()=>clearTimeout(timer)
+  },[advanced,revision,summary,retry])
 
   async function explain(id:string, grade:Grade, question:Question, retryOnly=false){
     analysis.current?.abort()
@@ -156,7 +168,7 @@ export function Practice({targets,back}:{targets:Target[],back:string}){
     requestAnimationFrame(()=>{top.current?.focus({preventScroll:true});top.current?.scrollIntoView({block:"start"})})
   }
   function resume(list:Target[],topics:string[]=[]){
-    clear();setQueue([]);setAdvanced(0);setBatch({total:0,nextAt:0});setGenerationError("");setRetry(r=>r+1);setSubset(list);setFocus(topics);setSummary(false)
+    resetRequests();clear();setQueue([]);setAdvanced(0);setLoadingCount(batchLength(list.length));setGenerationError("");setRetry(r=>r+1);setSubset(list);setFocus(topics);setSummary(false)
   }
   const q=current?.question
   const correct=report.valid.length-report.wrong.length
@@ -173,7 +185,7 @@ export function Practice({targets,back}:{targets:Target[],back:string}){
       <progress aria-label="Số từ đã luyện" max={targets.length} value={report.practiced.length} className="block h-2 w-full overflow-hidden rounded-full accent-primary"/>
     </div>}
     {summary?<SessionSummary report={report} total={targets.length} count={history.length} back={back}
-      onContinue={()=>{if(subset!==targets||focus.length)resume(targets);else setSummary(false)}}
+      onContinue={()=>{if(finished||subset!==targets||focus.length)resume(targets);else setSummary(false)}}
       onReview={()=>resume(report.review.map(w=>w.target))}
       onGrammar={()=>resume(targets,report.weakTopics)}/>:<>
       {q&&<div className="space-y-4 rounded-2xl border bg-card p-4 sm:p-6">
@@ -202,13 +214,13 @@ export function Practice({targets,back}:{targets:Target[],back:string}){
       {answer&&<AnswerFeedback answer={answer} parts={parts} loading={streaming} failed={analysisError}
         retry={()=>void explain(answer.question.id,answer,answer.question,true)}/>}
       {answer&&<div className="flex justify-end">
-          <Button className="min-h-11" disabled={!ready} onClick={()=>{if(ready){
+          <Button className="min-h-11" disabled={!ready&&!finished} onClick={()=>{if(finished){clear();setSummary(true)}else if(ready){
             clear()
             setQueue(old=>old.slice(1))
             setAdvanced(n=>n+1)
-          }}}>{!ready&&!generationError?<><Spinner/>Đang tải nhóm tiếp theo</>:<>Câu tiếp theo<ArrowRight/></>}</Button>
+          }}}>{finished?"Xem tổng kết":!ready&&!generationError?<><Spinner/>Đang tải nhóm tiếp theo</>:<>Câu tiếp theo<ArrowRight/></>}</Button>
       </div>}
-      {generationError?<div role="alert" className="space-y-2"><p>{generationError}</p><Button variant="outline" onClick={()=>setRetry(r=>r+1)}><RefreshCw/>Thử lại nhóm câu hỏi</Button></div>:!q&&<div role="status" className="flex items-center gap-2"><Spinner/>Đang tạo và kiểm tra {Math.min(batchSize,subset.length)} câu hỏi…</div>}
+      {generationError&&!ready&&!finished?<div role="alert" className="space-y-2"><p>{generationError}</p><Button variant="outline" onClick={()=>{setGenerationError("");setRetry(r=>r+1)}}><RefreshCw/>Thử lại nhóm câu hỏi</Button></div>:!q&&<div role="status" className="flex items-center gap-2"><Spinner/>Đang tạo và kiểm tra {loadingCount} câu hỏi…</div>}
     </>}
   </section>
 }

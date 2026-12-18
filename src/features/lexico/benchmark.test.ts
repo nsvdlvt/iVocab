@@ -4,11 +4,14 @@ import {analyze} from "./analysis"
 import {deduplicateSelectedVocabulary,type SelectableVocabularyWord} from "@/lib/personal-test/vocabulary-selection"
 
 it.skipIf(process.env.LEXICO_BATCH_BENCH!=="1")("Cloudflare generates and reviews a live batch and streams feedback",async()=>{
+  const size=process.env.LEXICO_BATCH_BENCH_SIZE==="19"?19:10
   const samples=[
     ["mitigate","giảm nhẹ"],["reluctance","sự miễn cưỡng"],["rectify","chấn chỉnh"],
     ["briskly","nhanh nhẹn"],["rampant","tràn lan"],["rapport","sự hòa hợp"],
-    ["blunt","thẳng thừng"],["replicate","sao chép"],["scrutiny","sự xem xét kỹ lưỡng"],["anchor","neo giữ"]
-  ]
+    ["blunt","thẳng thừng"],["replicate","sao chép"],["scrutiny","sự xem xét kỹ lưỡng"],["anchor","neo giữ"],
+    ["trajectory","quỹ đạo"],["infuriate","làm phẫn nộ"],["intruder","kẻ xâm nhập"],["dismantle","tháo dỡ"],
+    ["delegate","giao phó"],["discrepancy","sự khác biệt"],["linger","nán lại"],["deter","ngăn chặn"],["timid","rụt rè"]
+  ].slice(0,size)
   const words=deduplicateSelectedVocabulary(samples.map(([word,meaning],i)=>({
     id:String(i),word,meaning,set_id:"sample",set_title:"sample"
   } as SelectableVocabularyWord)))
@@ -27,7 +30,7 @@ it.skipIf(process.env.LEXICO_BATCH_BENCH!=="1")("Cloudflare generates and review
     })
     expect([...sections].sort()).toEqual(selected===q.correct_option_id?["translation"]:["corrected_sentence","mistake_analysis","translation"])
   }
-  expect(questions).toHaveLength(10)
+  expect(questions).toHaveLength(size)
 },230000)
 
 // Opt in with LEXICO_BENCH=1. Only synthetic vocabulary is sent. Review printed samples for linguistic quality.

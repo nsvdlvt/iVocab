@@ -51,9 +51,11 @@ function normalizeCandidate(raw: unknown, fallbackTopic: string) {
   const matchedTopic = topics.find(t => t.toLowerCase() === rawTopic.toLowerCase())
     ?? (topics.includes(fallbackTopic as typeof topics[number]) ? fallbackTopic : rawTopic)
   const correctId = typeof obj.correct_option_id === "string" ? obj.correct_option_id.trim().toUpperCase() : obj.correct_option_id
-  const options = Array.isArray(obj.options) ? obj.options.map(opt => {
+  const options = Array.isArray(obj.options) ? obj.options.map((opt,index) => {
     if (!opt || typeof opt !== "object") return opt
-    const o = opt as Record<string, unknown>
+    const o = Array.isArray(opt)
+      ? {id:"ABCD"[index],text:opt[0],meaning:opt[1],error:opt[2]}
+      : opt as Record<string, unknown>
     const id = typeof o.id === "string" ? o.id.trim().toUpperCase() : o.id
     const rawErr = typeof o.error === "string" ? o.error.trim().toLowerCase() : ""
     let error: string = "grammar"
@@ -119,8 +121,9 @@ export function grade(q:Stored,selected:string):Grade {
 }
 
 type Job={target:DeduplicatedTargetWord,plan:Plan}
-const batchPrompt = `Write one natural English HSG MCQ per numeric slot. Return only {"items":[{"slot":1,"sentence":"They must ___ the risk.","topic":"Collocations","options":[{"id":"A","text":"mitigate","meaning":"giảm nhẹ","error":"none"}],"correct_option_id":"A"}]}.
-The example shows one option for brevity. ALWAYS return four unique choices A,B,C,D per question. Preserve the exact slot IDs even for a single item. Use the supplied word as the correct option, preferably unchanged. Replace it in the sentence with exactly one ___ gap. No target outside the gap. Use a unique context, appropriate difficulty and focus. Three plausible but unambiguously wrong distractors. Use Vietnamese meanings. Error none only for the key, otherwise one of ${errors}. Topic one of ${topics}.`
+const batchPrompt = `Write one natural English HSG MCQ per numeric slot. Compact JSON only:
+{"items":[{"slot":1,"sentence":"The new safeguards will ___ the risk of injury.","topic":"Collocations","options":[["mitigate","giảm nhẹ","none"],["provoke","kích động","collocation"],["arouse","khơi dậy","collocation"],["ease off","dịu đi","phrasal_verb"]],"correct_option_id":"A"}]}.
+Four unique options in A,B,C,D order as [English,Vietnamese,error]. Vary the correct letter. Preserve exact slot IDs. Use the supplied word as the key, preferably unchanged. Replace it with exactly one ___ gap. No target outside the gap. Unique context, appropriate difficulty and focus. Three plausible but unambiguously wrong distractors. Error none only for the key, otherwise one of ${errors}. Topic one of ${topics}.`
 const batchReview = `Independently solve each question as a bilingual English examiner. Return ONLY {"items":[{"slot":1,"acceptable":["A"],"valid":true,"reason":""}]} with each exact numeric slot once, even for one question. List ALL defensible option IDs after substitution. Reject ambiguous, unnatural, mistranslated, off-topic or giveaway questions. Give at most 12 words of repair advice if invalid.`
 
 function rows(raw:string,slots:number[]){
@@ -168,7 +171,7 @@ export async function generateBatch(jobs:Job[],signal:AbortSignal,onReady?:(slot
     const input=pending.map(({slot,plan,data,repair})=>({slot,...data,focus:plan.focus,difficulty:plan.difficulty,weak:plan.weak,mistakes:plan.mistakes,repair}))
     const generated=rows(await complete("GENERATION",batchPrompt,{
       items:input,avoid:[...new Set([...pending.flatMap(e=>e.plan.avoid),...Array.from(accepted.values(),q=>q.sentence)])].slice(-20)
-    },signal,undefined,Math.max(1000,pending.length*500)),pending.map(e=>e.slot))
+    },signal,undefined,Math.min(5000,Math.max(1000,pending.length*500))),pending.map(e=>e.slot))
     const checks=[]
     for(const entry of pending){
       const {slot,plan,data}=entry

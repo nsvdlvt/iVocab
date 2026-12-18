@@ -1,6 +1,7 @@
 import {afterEach,beforeEach,expect,it,vi} from "vitest"
 import {readBatch,readEvents,type Event} from "@/features/lexico/protocol"
 import {POST} from "./route"
+import {reserveMany} from "@/features/lexico/storage"
 const mocks=vi.hoisted(()=>({user:vi.fn(),verify:vi.fn(),query:vi.fn(),connect:vi.fn()}))
 vi.mock("@/lib/supabase/server",()=>({createClient:()=>({auth:{getUser:mocks.user}})}))
 vi.mock("@/repositories/personal-test.repository",()=>({PersonalTestRepository:{getVerifiedSelectedWordsForUser:mocks.verify}}))
@@ -35,6 +36,18 @@ it.each([{total:30,busy:false},{total:1,busy:true}])("limits concurrent or exces
   expect((await call({action:"generate",id,plan,prefetch:true})).status).toBe(429)
   expect(query).toHaveBeenCalledWith("rollback")
   expect(release).toHaveBeenCalled()
+})
+it("prefetches a 19-word tail during repairs and blocks a third simultaneous request",async()=>{
+  const ids=Array.from({length:19},()=>crypto.randomUUID())
+  for(const active of [1,2]){
+    const query=vi.fn(async(sql:string)=>({rows:sql.includes("bool_or")?[{
+      active,pending:2,busy:true,total:3,requests:50
+    }]:[]}))
+    mocks.connect.mockResolvedValueOnce({query,release:vi.fn()})
+    const result=reserveMany("owner",ids,true)
+    if(active===1)await expect(result).resolves.toBeNull()
+    else await expect(result).rejects.toMatchObject({status:429})
+  }
 })
 it("refuses a changed answer when the atomic update does not match",async()=>{
   mocks.query.mockResolvedValueOnce({rows:[]})

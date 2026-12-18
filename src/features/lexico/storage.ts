@@ -15,7 +15,7 @@ export class Problem extends Error {
 const table="lexico_private.questions"
 const where="owner_id=$1 and id=$2 and created_at>now()-interval '6 hours'"
 
-export async function reserveMany(user:string,ids:string[]) {
+export async function reserveMany(user:string,ids:string[],prefetch=false) {
   const db=await pool.connect()
   try {
     await db.query("begin")
@@ -29,9 +29,17 @@ export async function reserveMany(user:string,ids:string[]) {
       await db.query("commit")
       return ids.map(id=>rows.find(row=>row.id===id).payload as Stored)
     }
-    const {rows:[stats]}=await db.query(`select count(*) as total, bool_or(payload is null and lease_until>now()) as busy
+    const {rows:[stats]}=await db.query(`select count(*) filter (where selected is null) as total,
+      count(*) as requests, bool_or(payload is null and lease_until>now()) as busy,
+      count(distinct lease_until) filter (where payload is null and lease_until>now()) as active,
+      count(*) filter (where payload is null and lease_until>now()) as pending
       from ${table} where owner_id=$1 and created_at>now()-interval '5 minutes'`,[user])
-    if(stats.busy || Number(stats.total)+ids.length>30) throw new Problem(429,"Đã có yêu cầu đang chạy hoặc vượt hạn mức. Hãy thử lại sau.")
+    // A session can contain 100 words. Only count answered cards toward the
+    // session-wide ceiling, not the 30 outstanding slots.
+    const canOverlap=prefetch && Number(stats.active)===1 && Number(stats.pending)<=3
+    const ceiling=prefetch?100:30
+    if((stats.busy && !canOverlap) || Number(stats.total)+ids.length>30 || Number(stats.requests)+ids.length>ceiling)
+      throw new Problem(429,"Đã có yêu cầu đang chạy hoặc vượt hạn mức. Hãy thử lại sau.")
     await db.query(`insert into ${table}(owner_id,id,lease_until)
       select $1, q, now()+interval '150 seconds' from unnest($2::uuid[]) q`,[user,ids])
     await db.query("commit")

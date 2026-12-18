@@ -56,23 +56,33 @@ export function choose(targets:Target[],history:Attempt[],focusList:string[]=[])
 
 export const batchSize=10
 export const prefetchAt=8
+export const maxBatchSize=2*batchSize-1
+export function batchLength(left:number){
+  return left<=maxBatchSize?left:batchSize
+}
+
+// Include slots still being repaired so opening question 8 can start a second
+// request without assigning the same vocabulary twice.
+export function shouldPrefetch(planned:number,advanced:number,total:number){
+  return planned<total && planned-advanced<=batchSize-prefetchAt+1
+}
 
 // Rotate through the deck without inventing answers for pending questions.
 export function chooseBatch(targets:Target[],history:Attempt[],focus:string[],remaining:{plan:Plan,question:Attempt["question"]}[]=[]){
-  const blocked=new Set(remaining.map(c=>c.plan.ids[0]))
+  const queued=new Set(remaining.map(c=>c.plan.ids[0]))
+  const pool=targets.filter(t=>!queued.has(t.ids[0]))
+  const count=batchLength(pool.length)
   const recent=remaining.map(c=>c.question.sentence)
   const plans:Plan[]=[]
   const usedTopics=new Set(remaining.map(c=>c.plan.focus))
-  for(let i=0;i<Math.min(batchSize,targets.length);i++){
-    if(blocked.size>=targets.length)blocked.clear()
-    const pool=targets.filter(t=>!blocked.has(t.ids[0]))
+  for(let i=0;i<count;i++){
     const plan=choose(pool,history,focus)
     if(usedTopics.has(plan.focus)){
       plan.focus=focus.find(t=>!usedTopics.has(t)) ??
         topics.find(t=>!usedTopics.has(t) && !history.slice(-3).some(a=>a.topic===t)) ?? plan.focus
     }
     usedTopics.add(plan.focus)
-    blocked.add(plan.ids[0])
+    pool.splice(pool.findIndex(t=>t.ids[0]===plan.ids[0]),1)
     plan.avoid=unique([...plan.avoid,...recent]).slice(-10)
     plans.push(plan)
   }

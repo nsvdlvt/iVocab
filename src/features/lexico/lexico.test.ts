@@ -1,5 +1,5 @@
 import {afterEach,expect,it,vi} from "vitest"
-import {choose,chooseBatch,stats} from "./adaptive"
+import {choose,chooseBatch,shouldPrefetch,stats} from "./adaptive"
 import {readEvents,type Attempt} from "./protocol"
 import {generate,generateBatch,grade,visible,type Stored} from "./engine"
 import {analyze,parseFields} from "./analysis"
@@ -194,6 +194,24 @@ it("requests only a translation for a correct choice",async()=>{
   expect(JSON.parse(body.messages[1].content)).toEqual({completed:q.sentence.replace("___","mitigate"),key:"mitigate"})
 })
 
+it.each([
+  [3,[3]],[10,[10]],[11,[11]],[19,[19]],[20,[10,10]],[23,[10,13]],[39,[10,10,19]],[67,[10,10,10,10,10,17]]
+] as [number,number[]][])("covers %i words once and starts prefetch on question eight", (total,sizes)=>{
+  let left=Array.from({length:total},(_,i)=>({ids:[String(i)],level:1}))
+  const reserved=new Set<string>()
+  let previous:ReturnType<typeof chooseBatch>=[]
+  for(const length of sizes){
+    const batch=chooseBatch(left,[],[],previous.slice(7).map(plan=>({plan,question:visible("queued",q)})))
+    expect(batch).toHaveLength(length)
+    for(const plan of batch)reserved.add(plan.ids[0])
+    left=left.filter(t=>!reserved.has(t.ids[0]))
+    const start=reserved.size-length
+    expect(shouldPrefetch(reserved.size,start+6,total)).toBe(false)
+    expect(shouldPrefetch(reserved.size,start+7,total)).toBe(left.length>0)
+    previous=batch
+  }
+  expect(reserved.size).toBe(total)
+})
 it("plans ten slots without treating queued words as completed",()=>{
   const deck=Array.from({length:23},(_,i)=>({ids:[String(i)],level:1}))
   const first=chooseBatch(deck,[],[])
@@ -201,8 +219,8 @@ it("plans ten slots without treating queued words as completed",()=>{
   expect(new Set(first.map(p=>p.ids[0])).size).toBe(10)
   const past=first.slice(0,7).map(plan=>({...attempt(),plan}))
   const remaining=first.slice(7).map(plan=>({plan,question:visible("queued",q)}))
-  const next=chooseBatch(deck,past,[],remaining)
-  expect(new Set([...first,...next].map(p=>p.ids[0])).size).toBe(20)
+  const next=chooseBatch(deck.slice(10),past,[],remaining)
+  expect(new Set([...first,...next].map(p=>p.ids[0])).size).toBe(23)
   expect(next[0].difficulty).toBe(1)
   expect(chooseBatch(deck.slice(0,1),[],[])).toHaveLength(1)
   expect(chooseBatch(deck.slice(0,3),[],[])).toHaveLength(3)
