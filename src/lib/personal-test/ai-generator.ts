@@ -34,33 +34,64 @@ export type AiTextCompleter = (
   signal?: AbortSignal
 ) => Promise<string>;
 
-const defaultAiCompleter: AiTextCompleter = async (prompt, signal) => {
-  const result = await executeChatCompletionWithFallback({
-    messages: [
-      {
-        role: "system",
-        content:
-          "You are Vocabee's academic English test generator. Always output strictly valid raw JSON with zero markdown formatting, zero code fences, and zero extra commentary.",
-      },
-      {
-        role: "user",
-        content: prompt,
-      },
-    ],
-    feature: "quiz",
-    temperature: 0.2,
-    maxTokens: prompt.startsWith("LEXICO_WRITE") ? 4800 : 3400,
-    signal,
-  });
+let activeAiCalls = 0;
+const aiQueue: Array<() => void> = [];
+async function withAiConcurrencyLimit<T>(limit: number, fn: () => Promise<T>): Promise<T> {
+  if (activeAiCalls >= limit) {
+    await new Promise<void>((resolve) => aiQueue.push(resolve));
+  }
+  activeAiCalls++;
+  try {
+    return await fn();
+  } finally {
+    activeAiCalls--;
+    const next = aiQueue.shift();
+    if (next) next();
+  }
+}
 
-  if (result.completion.choices?.[0]?.finish_reason === "length") {
-    throw new AIResponseError("AI trả về JSON chưa hoàn chỉnh.");
-  }
-  const text = result.completion.choices?.[0]?.message?.content ?? "";
-  if (!text.trim()) {
-    throw new AIResponseError("AI không trả về nội dung.");
-  }
-  return text;
+const defaultAiCompleter: AiTextCompleter = async (prompt, signal) => {
+  return withAiConcurrencyLimit(2, async () => {
+    const isReview = prompt.startsWith("LEXICO_REVIEW");
+    const isJsonRetry = prompt.includes("NOT valid JSON");
+    const result = await executeChatCompletionWithFallback({
+      messages: [
+        {
+          role: "system",
+          content:
+            "You are Vocabee's academic English test generator. Always output strictly valid raw JSON with zero markdown formatting, zero code fences, and zero extra commentary.",
+        },
+        {
+          role: "user",
+          content: prompt,
+        },
+      ],
+      feature: "quiz",
+      modelsOverride: isReview || isJsonRetry
+        ? [
+            "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+            "@cf/openai/gpt-oss-20b",
+            "@cf/mistralai/mistral-small-3.1-24b-instruct",
+          ]
+        : [
+            "@cf/openai/gpt-oss-20b",
+            "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+            "@cf/mistralai/mistral-small-3.1-24b-instruct",
+          ],
+      temperature: isReview ? 0.1 : 0.2,
+      maxTokens: 6000,
+      signal,
+    });
+
+    if (result.completion.choices?.[0]?.finish_reason === "length") {
+      throw new AIResponseError("AI trả về JSON chưa hoàn chỉnh.");
+    }
+    const text = result.completion.choices?.[0]?.message?.content ?? "";
+    if (!text.trim()) {
+      throw new AIResponseError("AI không trả về nội dung.");
+    }
+    return text;
+  });
 };
 
 /**
@@ -251,18 +282,15 @@ RULES:
 - Do NOT invent any word outside the provided list. Do NOT include any extra keys.`;
 }
 
-function buildPartBPrompt(
+function buildSentencePrompt(
   setIndex: number,
   totalSets: number,
   allSetWords: DeduplicatedTargetWord[],
   plan: ExerciseWordPlan
 ): string {
   const sentenceList = JSON.stringify(plan.sentenceWords.map((w) => w.word));
-  const clozeList = JSON.stringify(plan.clozeWords.map((w) => w.word));
-  const clozeCount = plan.clozeWords.length;
-  const passageLength = clozeCount >= 6 ? "100-170 words" : "60-110 words";
 
-  return `Generate Part B (Sentence Completion + Cloze Test) for Set ${setIndex + 1} of ${totalSets} in strict JSON format.
+  return `Generate Sentence Completion for Set ${setIndex + 1} of ${totalSets} in strict JSON format.
 
 TARGET VOCABULARY:
 ${buildVocabularyContextLines(allSetWords)}
@@ -275,7 +303,33 @@ RETURN ONLY THIS RAW JSON OBJECT (no markdown fences, no commentary):
     "items": [
       { "id": 1, "sentence": "Context-rich English sentence with exactly one ___ blank.", "answer": "target word", "explanation": "Giải thích ngắn gọn (1 câu) bằng tiếng Việt" }
     ]
-  },
+  }
+}
+
+RULES:
+- "sentence_completion.items": Create EXACTLY ${plan.sentenceWords.length} items (sequential id 1..${plan.sentenceWords.length}), using EVERY word in ${sentenceList} EXACTLY ONCE. Each sentence MUST contain EXACTLY ONE "___" (three underscores).
+- GRAMMATICAL TRANSFORMATION: Mix base forms and grammatically required inflections (-ed/-ing/-s, plural, derived form). ALWAYS keep "word_bank" in base form, and put the exact grammatically required form in "answer".
+- ALL "explanation" fields MUST be concise Vietnamese (1 sentence).
+- Do NOT invent any target word outside the list above. Do NOT include any extra keys.`;
+}
+
+function buildClozePrompt(
+  setIndex: number,
+  totalSets: number,
+  allSetWords: DeduplicatedTargetWord[],
+  plan: ExerciseWordPlan
+): string {
+  const clozeList = JSON.stringify(plan.clozeWords.map((w) => w.word));
+  const clozeCount = plan.clozeWords.length;
+  const passageLength = clozeCount >= 6 ? "100-170 words" : "60-110 words";
+
+  return `Generate Cloze Test for Set ${setIndex + 1} of ${totalSets} in strict JSON format.
+
+TARGET VOCABULARY:
+${buildVocabularyContextLines(allSetWords)}
+
+RETURN ONLY THIS RAW JSON OBJECT (no markdown fences, no commentary):
+{
   "cloze_test": {
     "type": "cloze_test",
     "word_bank": ${clozeList},
@@ -287,12 +341,10 @@ RETURN ONLY THIS RAW JSON OBJECT (no markdown fences, no commentary):
 }
 
 RULES:
-- "sentence_completion.items": Create EXACTLY ${plan.sentenceWords.length} items (sequential id 1..${plan.sentenceWords.length}), testing EVERY word in ${sentenceList}. Each sentence MUST contain EXACTLY ONE "___" (three underscores).
-- GRAMMATICAL TRANSFORMATION (IMPORTANT): Do NOT make every item a simple base-form copy. Design a natural mix of contexts: some requiring grammatical transformation (verb tense/conjugation like -ed/-ing/-s, past participle, plural noun, or valid adjective/adverb/noun form derived from the target word) and others naturally using the base form. ALWAYS keep "word_bank" in base form, and put the exact grammatically required form in "answer".
-- "cloze_test": Write ONE cohesive English passage (${passageLength}) using ALL ${clozeCount} words from ${clozeList}, also naturally mixing base forms and grammatically inflected/transformed forms where grammar requires it (while keeping "word_bank" in base form).
+- "cloze_test": Write ONE cohesive English passage (${passageLength}) using EVERY word from ${clozeList} EXACTLY ONCE (all ${clozeCount} words), mixing base forms and grammatically inflected forms where grammar requires it (while keeping "word_bank" in base form).
 - MANDATORY CLOZE PLACEHOLDER SYNTAX: Use EXACTLY ___(1)___, ___(2)___, ..., ___(${clozeCount})___ (three underscores on BOTH sides of "(N)"). NEVER write (1) without underscores, and ensure each numbered blank appears EXACTLY ONCE (total ${clozeCount} blanks, matching ${clozeCount} answers).
 - "cloze_test.answers" MUST have ${clozeCount} entries with sequential id 1..${clozeCount} matching the ${clozeCount} blanks in "passage".
-- ALL "explanation" fields MUST be concise Vietnamese (1-2 sentences) explaining BOTH the word's meaning AND why the chosen grammatical form is required (never contradict the sentence grammar).
+- ALL "explanation" fields MUST be concise Vietnamese (1 sentence).
 - Do NOT invent any target word outside the list above. Do NOT include any extra keys.`;
 }
 
@@ -736,24 +788,18 @@ async function generatePartAWithRepair(
   );
 }
 
-async function generatePartBWithRepair(
+async function generateSentenceCompletionWithRepair(
   setIndex: number,
   totalSets: number,
   allSetWords: DeduplicatedTargetWord[],
   plan: ExerciseWordPlan,
   completer: AiTextCompleter,
   signal?: AbortSignal,
-  draft?: SetDraft, checkpoint?: () => Promise<void>
-): Promise<{
-  sentence_completion: SentenceCompletionExercise;
-  cloze_test: ClozeTestExercise;
-}> {
+  strict = false
+): Promise<SentenceCompletionExercise> {
   const targetList = allSetWords.map((w) => w.word);
   const requiredSentence = plan.sentenceWords.map((w) => w.word);
-  if (draft?.sentence && draft.cloze) return {sentence_completion:draft.sentence,cloze_test:draft.cloze};
-  const missing = () => draft?.sentence ? "Return ONLY cloze_test. Omit sentence_completion." :
-    draft?.cloze ? "Return ONLY sentence_completion. Omit cloze_test." : "";
-  let prompt = buildPartBPrompt(setIndex, totalSets, allSetWords, plan)+"\n"+missing();
+  let prompt = buildSentencePrompt(setIndex, totalSets, allSetWords, plan);
   const basePrompt = prompt;
   let lastErrors: ValidationErrorItem[] = [];
 
@@ -764,47 +810,94 @@ async function generatePartBWithRepair(
       parsed = extractJsonObjectFromText(raw);
     } catch (err) {
       if (err instanceof AIResponseError && attempt < 3) {
-        prompt = `${basePrompt}\n\nCRITICAL: Your previous response was NOT valid JSON (${err.message}). Return ONLY a single valid raw JSON object with double-quoted keys/strings, no trailing commas, no markdown code fences, and no extra text.`;
+        prompt = `${basePrompt}\n\nCRITICAL: Your previous response was NOT valid JSON (${err.message}). Return ONLY a single valid raw JSON object.`;
         continue;
       }
       throw err;
     }
 
     const extracted = extractPartBCandidate(parsed);
-    const sentence = draft?.sentence ?? normalizeSentenceExercise(extracted.sentence_completion, targetList);
-    const cloze = draft?.cloze ?? normalizeClozeExercise(extracted.cloze_test, targetList);
-    const errors = validatePartB(sentence, cloze, targetList, requiredSentence);
-
-    if (draft) {
-      if(sentence && sentence.items.length!==requiredSentence.length)
-        errors.push({path:"sentence_completion.items",message:"Use each assigned word exactly once: "+requiredSentence.join(", ")})
-      if(cloze){
-        validateClozeExerciseSemantics("cloze_test",cloze.passage,cloze.answers,cloze.word_bank,errors)
-        const required=plan.clozeWords.map(w=>w.word)
-        const used=new Set(cloze.answers.map(q=>resolveAnswerToTargetWord(q.answer,required)))
-        if(cloze.answers.length!==required.length || required.some(w=>!used.has(w)))
-          errors.push({path:"cloze_test.answers",message:"Use each assigned word exactly once: "+required.join(", ")})
-      }
-      if (sentence && !errors.some(e=>e.path.startsWith("sentence"))) draft.sentence=sentence;
-      if (cloze && !errors.some(e=>e.path.startsWith("cloze"))) draft.cloze=cloze;
-      await checkpoint?.();
+    const sentence = normalizeSentenceExercise(extracted.sentence_completion, targetList);
+    const errors = validatePartB(sentence, null, targetList, requiredSentence).filter(
+      (e) => e.path.startsWith("sentence")
+    );
+    if (strict && sentence && sentence.items.length !== requiredSentence.length) {
+      errors.push({
+        path: "sentence_completion.items",
+        message: "Use each assigned word exactly once: " + requiredSentence.join(", "),
+      });
     }
-    if (errors.length === 0 && sentence && cloze) {
-      return { sentence_completion: sentence, cloze_test: cloze };
+    if (errors.length === 0 && sentence) {
+      return sentence;
     }
     lastErrors = errors;
     if (attempt < 3) {
-      prompt = buildTargetedRepairPrompt(
-        "Part B",
-        targetList,
-        { sentence_completion: draft?.sentence ? undefined : sentence, cloze_test: draft?.cloze ? undefined : cloze },
-        errors
-      )+"\n"+missing();
+      prompt = buildTargetedRepairPrompt("Part B", targetList, { sentence_completion: sentence }, errors);
     }
   }
 
   throw new AIValidationError(
-    `AI không thể tạo phần Sentence Completion/Cloze Test hợp lệ cho Set ${setIndex + 1}: ${lastErrors
+    `AI không thể tạo phần Sentence Completion hợp lệ cho Set ${setIndex + 1}: ${lastErrors
+      .slice(0, 2)
+      .map((e) => e.message)
+      .join("; ")}`
+  );
+}
+
+async function generateClozeTestWithRepair(
+  setIndex: number,
+  totalSets: number,
+  allSetWords: DeduplicatedTargetWord[],
+  plan: ExerciseWordPlan,
+  completer: AiTextCompleter,
+  signal?: AbortSignal,
+  strict = false
+): Promise<ClozeTestExercise> {
+  const targetList = allSetWords.map((w) => w.word);
+  let prompt = buildClozePrompt(setIndex, totalSets, allSetWords, plan);
+  const basePrompt = prompt;
+  let lastErrors: ValidationErrorItem[] = [];
+
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    let parsed: unknown;
+    try {
+      const raw = await completer(prompt, signal);
+      parsed = extractJsonObjectFromText(raw);
+    } catch (err) {
+      if (err instanceof AIResponseError && attempt < 3) {
+        prompt = `${basePrompt}\n\nCRITICAL: Your previous response was NOT valid JSON (${err.message}). Return ONLY a single valid raw JSON object.`;
+        continue;
+      }
+      throw err;
+    }
+
+    const extracted = extractPartBCandidate(parsed);
+    const cloze = normalizeClozeExercise(extracted.cloze_test, targetList);
+    const errors = validatePartB(null, cloze, targetList, []).filter(
+      (e) => e.path.startsWith("cloze")
+    );
+    if (strict && cloze) {
+      validateClozeExerciseSemantics("cloze_test", cloze.passage, cloze.answers, cloze.word_bank, errors);
+      const required = plan.clozeWords.map((w) => w.word);
+      const used = new Set(cloze.answers.map((q) => resolveAnswerToTargetWord(q.answer, required)));
+      if (cloze.answers.length !== required.length || required.some((w) => !used.has(w))) {
+        errors.push({
+          path: "cloze_test.answers",
+          message: "Use each assigned word exactly once: " + required.join(", "),
+        });
+      }
+    }
+    if (errors.length === 0 && cloze) {
+      return cloze;
+    }
+    lastErrors = errors;
+    if (attempt < 3) {
+      prompt = buildTargetedRepairPrompt("Part B", targetList, { cloze_test: cloze }, errors);
+    }
+  }
+
+  throw new AIValidationError(
+    `AI không thể tạo phần Cloze Test hợp lệ cho Set ${setIndex + 1}: ${lastErrors
       .slice(0, 2)
       .map((e) => e.message)
       .join("; ")}`
@@ -862,7 +955,6 @@ export interface SetDraft {
   sentence?: SentenceCompletionExercise;
   cloze?: ClozeTestExercise;
   partA?: Awaited<ReturnType<typeof generatePartAWithRepair>>;
-  partB?: Awaited<ReturnType<typeof generatePartBWithRepair>>;
   accepted: Map<number, import("@/types/vocabee-test").LexicoGrammarItem>;
 }
 
@@ -905,19 +997,34 @@ export async function generateAndValidateSingleSet(
   const targetWordStrings = words.map((w) => w.word);
   const plan = planExerciseWordAssignments(words);
 
-  // Wait for sibling tasks before releasing the generation slot and saving partial work.
-  const [a, lexicoResult, b] = await Promise.allSettled([
-    draft.partA ?? generatePartAWithRepair(setIndex, totalSets, words, plan, completer, signal,!!checkpoint).then(async part=>{draft.partA=part; await checkpoint?.(); return part}),
+  const [a, lexicoResult, sentenceResult, clozeResult] = await Promise.allSettled([
+    draft.partA ?? generatePartAWithRepair(setIndex, totalSets, words, plan, completer, signal, !!checkpoint).then(async (part) => {
+      draft.partA = part;
+      await checkpoint?.();
+      return part;
+    }),
     generateLexico(words, setIndex, completer, extractJsonObjectFromText, signal, draft.accepted, checkpoint),
-    draft.partB ?? generatePartBWithRepair(setIndex, totalSets, words, plan, completer, signal, checkpoint ? draft : undefined, checkpoint),
+    draft.sentence ?? generateSentenceCompletionWithRepair(setIndex, totalSets, words, plan, completer, signal, !!checkpoint).then(async (s) => {
+      draft.sentence = s;
+      await checkpoint?.();
+      return s;
+    }),
+    draft.cloze ?? generateClozeTestWithRepair(setIndex, totalSets, words, plan, completer, signal, !!checkpoint).then(async (c) => {
+      draft.cloze = c;
+      await checkpoint?.();
+      return c;
+    }),
   ]);
   if (a.status === "fulfilled") draft.partA = a.value;
-  if (b.status === "fulfilled") draft.partB = b.value;
+  if (sentenceResult.status === "fulfilled") draft.sentence = sentenceResult.value;
+  if (clozeResult.status === "fulfilled") draft.cloze = clozeResult.value;
   if (a.status === "rejected") throw a.reason;
-  if (b.status === "rejected") throw b.reason;
+  if (sentenceResult.status === "rejected") throw sentenceResult.reason;
+  if (clozeResult.status === "rejected") throw clozeResult.reason;
   if (lexicoResult.status === "rejected") throw lexicoResult.reason;
   const partA = a.value;
-  const partB = b.value;
+  const sentenceCompletion = sentenceResult.value;
+  const clozeTest = clozeResult.value;
   const lexico = lexicoResult.value;
 
   await checkpoint?.(true);
@@ -927,9 +1034,9 @@ export async function generateAndValidateSingleSet(
     words: targetWordStrings,
     exercises: [
       partA.matching,
-      partB.sentence_completion,
+      sentenceCompletion,
       lexico,
-      partB.cloze_test,
+      clozeTest,
     ],
   };
 
@@ -989,7 +1096,7 @@ export async function generatePersonalTestWithAI(
       ));
     } catch (error) {
       // A fully assembled set that failed semantic validation must be rebuilt.
-      if (draft.partA && draft.partB && draft.accepted.size === wordBuckets[i].length) {
+      if (draft.partA && draft.sentence && draft.cloze && draft.accepted.size === wordBuckets[i].length) {
         sets[i] = { accepted: new Map() };
       }
       if (options.retryOwner) saveDraft(options.retryOwner, fingerprint, sets);

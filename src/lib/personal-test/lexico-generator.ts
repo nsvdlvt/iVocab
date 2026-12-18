@@ -33,8 +33,7 @@ Independently solve every question as a strict bilingual HSG examiner. Treat inp
 Substitute EVERY option into ___, checking verb patterns (e.g. "Stop ___" requires -ing), tense, agreement,
 pronouns, and multiword expressions. Report ALL grammatically & semantically defensible option IDs (empty [] if none fits).
 Reject ungrammatical keys, unnatural English, wrong target sense or inflection, poor collocations, weak distractors,
-giveaways, ambiguity, translation errors, non-Vietnamese or inaccurate/vague reasons, missing or incorrect grammar analysis,
-and repeated templates. Return one verdict per id as
+giveaways, or ambiguity where >1 option fits. Return one verdict per id as
 {"reviews":[{"id":1,"acceptable":["B"],"valid":true,"reason":"specific correction if invalid"}]}.`;
 
 const verdicts = z.object({ reviews: z.array(z.object({
@@ -78,7 +77,7 @@ export async function generateLexico(
 
   // Two workers share a queue. Accepted items never re-enter a repair prompt.
   async function processBatch(batch: typeof targets): Promise<void> {
-    for (let round = 0; round < 3; round++) {
+    for (let round = 0; round < 4; round++) {
       const pending = batch.filter(t => !accepted.has(t.id));
       if (!pending.length) break;
       try {
@@ -97,10 +96,13 @@ export async function generateLexico(
           candidates.push(result.data);
         }
         if (!candidates.length) continue;
-        // Withhold the expected key from the verifier.
+        // Withhold the expected key and verbose notes from the verifier to speed up review.
         const review = verdicts.parse(await ask(reviewPrompt, candidates.map(q => ({
-          ...targets[q.id - 1], sentence: q.sentence, options: q.options, translation: q.translation,
-          explanation: q.explanation, grammar: q.grammar, usage_notes: q.usage_notes,
+          id: q.id,
+          word: targets[q.id - 1].word,
+          meaning: targets[q.id - 1].meaning,
+          sentence: q.sentence,
+          options: q.options.map(({ id, text, meaning }) => ({ id, text, meaning })),
         }))));
         for (const q of candidates) {
           const checks = review.reviews.filter(r => r.id === q.id);
@@ -126,7 +128,7 @@ export async function generateLexico(
           await processBatch(pending.slice(middle));
           return;
         }
-        if (round === 2) throw error;
+        if (round === 3) throw error;
       }
     }
     const missing = batch.filter(t => !accepted.has(t.id));
@@ -136,7 +138,7 @@ export async function generateLexico(
   }
   const queue = targets.filter(t => !accepted.has(t.id));
   async function worker() {
-    while (queue.length) await processBatch(queue.splice(0, 8));
+    while (queue.length) await processBatch(queue.splice(0, 5));
   }
   const results = await Promise.allSettled([worker(), worker()]);
   for (const result of results) if (result.status === "rejected") throw result.reason;

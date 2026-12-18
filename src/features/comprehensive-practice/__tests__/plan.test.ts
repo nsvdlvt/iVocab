@@ -91,5 +91,5 @@ it("reuses validated exercises and verified batches after interruption",async()=
     return JSON.stringify({cloze_test:fixture.exercises[3]})
   },undefined,async()=>{})
   expect(calls).toHaveLength(1)
-  expect(calls[0]).toContain("ONLY cloze_test")
+  expect(calls[0]).toContain("Cloze Test")
 })

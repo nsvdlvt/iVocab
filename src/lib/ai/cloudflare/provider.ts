@@ -271,7 +271,8 @@ export async function executeChatCompletionWithFallback(
         const sanitized = sanitizeErrorMessage(err);
 
         if (attempt < maxRetries && isRetryableModelError(err) && !isTimeoutError(err)) {
-          const backoff = (attempt + 1) * 600;
+          const isRateLimit = (err as { status?: number })?.status === 429;
+          const backoff = isRateLimit ? (attempt + 1) * 1500 : (attempt + 1) * 600;
           console.warn(
             `[Cloudflare AI Provider] Model "${model}" attempt ${attempt + 1} failed: ${sanitized}. Retrying in ${backoff}ms...`
           );

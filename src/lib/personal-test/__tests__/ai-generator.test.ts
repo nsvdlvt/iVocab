@@ -161,18 +161,19 @@ describe("Personal Test: AI Generation, Cloze Normalization & Repair Pipeline", 
         });
       }
 
+      if (prompt.includes("Generate Sentence Completion")) {
+        return JSON.stringify({ sentence_completion: valid.exercises[1] });
+      }
       partBCalls += 1;
       if (partBCalls === 1) {
         const brokenCloze = JSON.parse(JSON.stringify(valid.exercises[3]));
         brokenCloze.passage = "Teams will ___(1)___ the damage today.";
         return JSON.stringify({
-          sentence_completion: valid.exercises[1],
           cloze_test: brokenCloze,
         });
       }
       expect(prompt).toContain("VALIDATION ERRORS TO FIX");
       return JSON.stringify({
-        sentence_completion: valid.exercises[1],
         cloze_test: valid.exercises[3],
       });
     };
@@ -360,10 +361,10 @@ describe("resuming interrupted generation", () => {
     expect(writes).toHaveLength(1);
     const ids = JSON.parse(writes[0].split("\n").at(-1)!).map((q: {id:number}) => q.id);
     expect(ids).toEqual(scenario === "same" ? [2] : [1,2,3]);
-    expect(prompts.length).toBe(scenario === "same" ? 2 : 4);
+    expect(prompts.length).toBe(scenario === "same" ? 2 : 5);
     prompts.length = 0;
     await generatePersonalTestWithAI(options);
-    expect(prompts).toHaveLength(4);
+    expect(prompts).toHaveLength(5);
   });
 });
 

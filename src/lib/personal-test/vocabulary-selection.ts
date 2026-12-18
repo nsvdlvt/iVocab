@@ -51,7 +51,7 @@ export interface DeduplicatedTargetWord {
 }
 
 export const MIN_WORDS_FOR_PERSONAL_TEST = 2;
-export const MAX_WORDS_FOR_PERSONAL_TEST = 100;
+export const MAX_WORDS_FOR_PERSONAL_TEST = 45;
 
 export function normalizeWordKey(word: string): string {
   return word.trim().replace(/\s+/g, " ").toLowerCase();

@@ -83,7 +83,9 @@ A systematic end-to-end audit was performed across Vocabee's AI infrastructure, 
 
 ## 7. Verification Results & Remaining Limitations
 - **TypeScript (`npx tsc --noEmit`)**: Passed (0 errors).
+- **Targeted ESLint (all modified files)**: Passed (0 errors, 0 warnings).
+- **Production Build (`npm run build`)**: Passed (51/51 static pages + all dynamic/API routes built cleanly).
 - **Vitest (`npm test`)**: **70/70 test files passed (566/566 tests passed, 2 opt-in benchmark tests skipped by default)**.
-- **Live Lexico Batch Benchmark (`LEXICO_BATCH_BENCH=1`)**: Passed (10/10 verified questions + correct/incorrect streaming explanations).
+- **Live Lexico Batch Benchmark (`LEXICO_BATCH_BENCH=1`)**: Passed (10/10 verified questions in 8,387 ms + correct/incorrect streaming explanations).
 - **Public Browser Smoke Check (`scripts/browser-check.mjs / /login /u`)**: Passed (`/`, `/login` 200; `/u` redirected to `/login?next=%2Fu`, 0 console/page errors).
 - **Remaining Limitation**: Authenticated end-to-end browser tests (**Phase 13 Tests A–F**) require an authorized development account login on `http://localhost:3000/login` and have not yet been executed.
