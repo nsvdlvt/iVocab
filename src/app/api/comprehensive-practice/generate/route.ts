@@ -1,24 +1,46 @@
+import { NextResponse } from "next/server"
 import { z } from "zod"
 import { createClient } from "@/lib/supabase/server"
 import { mutate } from "@/features/comprehensive-practice/services/store"
 import { canGenerate, type Bucket } from "@/features/comprehensive-practice/services/plan"
 import { generateAndValidateSingleSet, type SetDraft } from "@/lib/personal-test/ai-generator"
 import { validateVocabeeTestJson } from "@/lib/personal-test/vocabee-test-validator"
-import { acquireGenerationSlot,releaseGenerationSlot } from "@/lib/personal-test/rate-limit"
+import { acquireGenerationSlot, releaseGenerationSlot } from "@/lib/personal-test/rate-limit"
+import { AIAbortError, AINetworkError, AIResponseError, AIValidationError } from "@/lib/ai/errors"
 
 export const maxDuration=300
 const input=z.object({id:z.string().uuid(),index:z.number().int().nonnegative(),retry:z.boolean()})
+
+function classifyGenerationError(err: unknown): { status: number; code: string; error: string; retryable: boolean } {
+  const msg = err instanceof Error ? err.message : String(err)
+  const lower = msg.toLowerCase()
+  if (msg === "busy" || lower.includes("rate limit") || lower.includes("neurons") || lower.includes("429")) {
+    return { status: 429, code: "AI_RATE_LIMIT", error: "Hệ thống AI đang quá tải hoặc đạt giới hạn. Vui lòng thử lại sau ít giây.", retryable: true }
+  }
+  if (err instanceof AIAbortError || lower.includes("timeout") || lower.includes("timed out")) {
+    return { status: 504, code: "AI_TIMEOUT", error: "Quá thời gian tạo bài tập. Các phần đã xong đã được lưu, hãy bấm Thử lại.", retryable: true }
+  }
+  if (err instanceof AIValidationError || err instanceof AIResponseError || msg === "validation") {
+    return { status: 502, code: "AI_INVALID_RESPONSE", error: msg.length > 10 && msg !== "validation" ? msg : "AI trả về dữ liệu chưa hợp lệ. Hãy bấm Thử lại.", retryable: true }
+  }
+  if (err instanceof AINetworkError || lower.includes("econn") || lower.includes("network") || lower.includes("unavailable")) {
+    return { status: 503, code: "AI_PROVIDER_UNAVAILABLE", error: "Không thể kết nối dịch vụ AI. Hãy thử lại.", retryable: true }
+  }
+  return { status: 500, code: "GENERATION_FAILED", error: "Chưa thể hoàn tất tạo bài tập cho Set này. Hãy bấm Thử lại.", retryable: true }
+}
+
 export async function POST(req:Request){
+  const requestId = crypto.randomUUID()
   const {data:{user}}=await (await createClient()).auth.getUser()
-  if(!user)return new Response(null,{status:401})
+  if(!user)return NextResponse.json({error:"Vui lòng đăng nhập lại.",code:"AUTH_REQUIRED",retryable:false,requestId},{status:401})
   const parsed=input.safeParse(await req.json().catch(()=>null))
-  if(!parsed.success)return new Response(null,{status:400})
+  if(!parsed.success)return NextResponse.json({error:"Dữ liệu yêu cầu không hợp lệ.",code:"INVALID_REQUEST",retryable:false,requestId},{status:400})
   const {id,index,retry}=parsed.data
   const lease=crypto.randomUUID()
   const renew=()=>Date.now()+90000
   const {state,changed}=await mutate(user.id,id,p=>{
     if(!canGenerate(p,index,retry))return false
-    Object.assign(p.sets[index],{status:"generating",lease,expires:renew()})
+    Object.assign(p.sets[index],{status:"generating",lease,expires:renew(),error:undefined})
     return true
   })
   if(!changed)return new Response(null,{status:204})
@@ -54,13 +76,26 @@ export async function POST(req:Request){
       delete current.draft
       delete current.lease
       delete current.expires
+      delete current.error
     })
-  }catch{
+  }catch(err){
+    if(req.signal.aborted){
+      await update(current=>{
+        current.status="pending"
+        delete current.lease
+        delete current.expires
+      }).catch(()=>{})
+      return new Response(null,{status:499})
+    }
+    const info=classifyGenerationError(err)
+    console.error("[comprehensive-practice/generate]",JSON.stringify({requestId,setIndex:index,code:info.code,status:info.status,detail:err instanceof Error?err.message:String(err)}))
     await update(current=>{
-      current.status=req.signal.aborted?"pending":"failed"
+      current.status="failed"
+      current.error=info.error
       delete current.lease
       delete current.expires
-    })
+    }).catch(()=>{})
+    return NextResponse.json({error:info.error,code:info.code,retryable:info.retryable,requestId},{status:info.status})
   }finally{
     clearInterval(timer)
     if(slot.allowed)releaseGenerationSlot(user.id)

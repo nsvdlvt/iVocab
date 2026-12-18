@@ -47,6 +47,7 @@ export function getCloudflareClient(): OpenAI {
       baseURL: currentUrl,
       timeout: getCloudflareTimeout(),
       maxRetries: 0,
+      fetch: (...args) => globalThis.fetch(...args),
     });
     lastApiToken = currentToken;
     lastBaseUrl = currentUrl;
@@ -338,7 +339,13 @@ export async function* streamChatCompletionWithFallback(
         if (options.signal?.aborted) {
           return;
         }
-        const delta = part.choices?.[0]?.delta?.content || "";
+        const rawDelta = part.choices?.[0]?.delta?.content as unknown;
+        const delta =
+          typeof rawDelta === "string"
+            ? rawDelta
+            : Array.isArray(rawDelta)
+            ? rawDelta.map((p: unknown) => (typeof p === "string" ? p : (p as { text?: string })?.text ?? "")).join("")
+            : "";
         if (delta) {
           hasYielded = true;
           yield { chunk: delta, model };

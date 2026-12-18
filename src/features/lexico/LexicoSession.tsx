@@ -71,8 +71,10 @@ export function Practice({targets,back}:{targets:Target[],back:string}){
   useEffect(()=>()=>{resetRequests();analysis.current?.abort();grading.current?.abort()},[])
 
   const requestBatch=useEffectEvent(async()=>{
-    if(summary || generationError || running.current.size>=2 ||
+    if(summary || running.current.size>=2 ||
        !shouldPrefetch(reserved.current.size,advanced,subset.length))return
+    // Only halt auto-generation when the user has no buffered next question left.
+    if(generationError && !ready)return
     const left=subset.filter(t=>!reserved.current.has(t.ids[0]))
     if(!left.length)return
     const items=chooseBatch(left,history,focus,queue).map(plan=>({id:crypto.randomUUID(),plan}))
@@ -83,6 +85,7 @@ export function Practice({targets,back}:{targets:Target[],back:string}){
     running.current.add(controller)
     for(const item of items)reserved.current.add(item.plan.ids[0])
     setLoadingCount(items.length)
+    if(!prefetch)setGenerationError("")
     try{
       const res=await post({action:"batch",items,prefetch},signal,"application/x-ndjson")
       await readBatch(res,questions=>{
@@ -94,7 +97,10 @@ export function Practice({targets,back}:{targets:Target[],back:string}){
           received.add(item.id)
           cards.push({question,plan:item.plan})
         }
-        if(cards.length)setQueue(old=>[...old,...cards])
+        if(cards.length){
+          setGenerationError("")
+          setQueue(old=>[...old,...cards])
+        }
       })
       if(!received.size)throw Error("Chưa nhận được câu hỏi. Hãy thử lại.")
     }catch(e){

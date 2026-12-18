@@ -25,6 +25,7 @@ export type Bucket={
   progress:Progress, checked:number, result?:OverallGradingResult, content?:VocabeeTestSet,
   updated:string, started?:string, generated?:string, lease?:string, expires?:number,
   draft?:Pick<SetDraft,"partA"|"sentence"|"cloze"> & {accepted:[number,LexicoGrammarItem][]}
+  error?:string
 }
 export type Plan={version:1,created?:string,title:string,source:string,active:number,revision:number,sets:Bucket[],overall?:OverallGradingResult,lastWrite?:string}
 

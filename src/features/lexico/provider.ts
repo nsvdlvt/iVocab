@@ -1,6 +1,11 @@
 import OpenAI from "openai"
-import {getModelSpecificParams} from "@/lib/ai/cloudflare/provider"
-import {getCloudflareApiToken,getCloudflareBaseUrl,getCloudflareChatModel,getCloudflareModelsForFeature,isCloudflareConfigured} from "@/lib/ai/cloudflare/config"
+import {getCloudflareClient,getModelSpecificParams} from "@/lib/ai/cloudflare/provider"
+import {
+  DEFAULT_CLOUDFLARE_VOCAB_FALLBACK_MODEL,
+  getCloudflareChatModel,
+  getCloudflareModelsForFeature,
+  isCloudflareConfigured,
+} from "@/lib/ai/cloudflare/config"
 
 type Task = "GENERATION" | "EXPLANATION" | "VERIFICATION"
 export type ProviderErrorCode =
@@ -40,7 +45,10 @@ function classifyProviderError(e: unknown): ProviderError {
   if (status === 401 || status === 403) {
     return new ProviderError("AI_AUTH_FAILED", "Cấu hình xác thực dịch vụ AI không hợp lệ.", 502, false, `Upstream ${status}`)
   }
-  if (status === 404 || lower.includes("model") && (lower.includes("not found") || lower.includes("unavailable"))) {
+  if (status === 402 || lower.includes("neuron") || lower.includes("quota")) {
+    return new ProviderError("AI_RATE_LIMIT", "Dịch vụ AI đã đạt giới hạn sử dụng. Vui lòng thử lại sau.", 429, true, msg)
+  }
+  if (status === 404 || (lower.includes("model") && (lower.includes("not found") || lower.includes("unavailable")))) {
     return new ProviderError("AI_MODEL_UNAVAILABLE", "Model AI được cấu hình hiện không khả dụng.", 502, false, msg)
   }
   if (status === 429) {
@@ -78,24 +86,46 @@ function recoverJson(text:string,batch:boolean):string|undefined {
   try { JSON.parse(items); return items } catch { return }
 }
 
+function getModelsForTask(task: Task): string[] {
+  const grammar = getCloudflareModelsForFeature("grammar")
+  const chat = getCloudflareChatModel()
+  const llama70b = DEFAULT_CLOUDFLARE_VOCAB_FALLBACK_MODEL
+  const genOverride = process.env.CLOUDFLARE_LEXICO_GENERATION_MODEL?.trim()
+  const verOverride = process.env.CLOUDFLARE_LEXICO_VERIFICATION_MODEL?.trim()
+  const expOverride = process.env.CLOUDFLARE_LEXICO_EXPLANATION_MODEL?.trim()
+
+  if (task === "GENERATION") {
+    return [...new Set([genOverride, grammar[0], llama70b, ...grammar].filter((m): m is string => Boolean(m)))]
+  }
+  if (task === "VERIFICATION") {
+    return [...new Set([verOverride, llama70b, grammar[0], ...grammar].filter((m): m is string => Boolean(m)))]
+  }
+  // EXPLANATION: Llama 3.3 70B has fastest TTFT (420ms) and strong Vietnamese; Gemma 4 is fallback (442ms).
+  return [...new Set([expOverride, llama70b, chat].filter((m): m is string => Boolean(m)))]
+}
+
 export async function complete(task:Task, system:string, input:unknown, signal:AbortSignal, emit?:(token:string)=>void, outputLimit?:number) {
   if(!isCloudflareConfigured()){
     throw new ProviderError("AI_AUTH_FAILED","Cloudflare Workers AI chưa được cấu hình.",502,false)
   }
-  const client=new OpenAI({baseURL:getCloudflareBaseUrl(),apiKey:getCloudflareApiToken(),maxRetries:0})
-  const grammar=getCloudflareModelsForFeature("grammar")
-  const chat=getCloudflareChatModel()
-  const available=[...new Set(task==="VERIFICATION"?[grammar[0],chat,...grammar]:[chat,...grammar])]
+  const client=getCloudflareClient()
+  const available=getModelsForTask(task)
   const start = Date.now()
   let text = ""
   let lastError: ProviderError | null = null
   const jsonTask=task!=="EXPLANATION" && !emit
   const items=(input as {items?:unknown})?.items
   const batch=Array.isArray(items)
+  const itemCount=batch?items.length:1
   for(const model of available){
     signal.throwIfAborted()
-    const largeTail=task==="GENERATION" && batch && items.length>10
-    const timeout=AbortSignal.timeout(largeTail?75000:(outputLimit??0)>1500 ? 45000 : 20000)
+    const timeoutMs =
+      task === "GENERATION"
+        ? itemCount > 10 ? 65000 : itemCount > 1 ? 45000 : 25000
+        : task === "VERIFICATION"
+        ? itemCount > 1 ? 35000 : 20000
+        : 25000
+    const timeout=AbortSignal.timeout(timeoutMs)
     const options={signal:AbortSignal.any([signal,timeout])}
     try {
       const params:OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming={
@@ -126,11 +156,20 @@ export async function complete(task:Task, system:string, input:unknown, signal:A
         if(part.usage)tokens=part.usage.completion_tokens
         const choice = part.choices?.[0]
         if (choice?.finish_reason) finish=choice.finish_reason
-        const token=choice?.delta?.content
+        const rawToken = choice?.delta?.content as unknown
+        const token = typeof rawToken === "string"
+          ? rawToken
+          : Array.isArray(rawToken)
+          ? rawToken.map((p: unknown) => (typeof p === "string" ? p : (p as { text?: string })?.text ?? "")).join("")
+          : ""
         if (!token) continue
         if (!text) metric("firstToken",{task,ms:Date.now()-start})
         text+=token
-        emit?.(token)
+        try {
+          emit?.(token)
+        } catch (emitErr) {
+          throw new ProviderError("AI_INVALID_RESPONSE", "Phản hồi từ AI chưa đúng định dạng. Hãy thử lại.", 502, true, emitErr instanceof Error ? emitErr.message : String(emitErr))
+        }
       }
       if(tokens!==undefined)metric("usage",{task,model,tokens})
       if (finish!=="stop" || !text.trim()) {
@@ -145,7 +184,7 @@ export async function complete(task:Task, system:string, input:unknown, signal:A
       lastError = classified
       metric("providerError",{task,model,status:classified.status,code:classified.code,
         upstream:e instanceof OpenAI.APIError ? e.status??0 : 0,
-        kind:e instanceof Error?e.name:"unknown",ms:Date.now()-start})
+        kind:e instanceof Error?e.name:"unknown",detail:e instanceof Error?e.message.slice(0,200):String(e).slice(0,200),ms:Date.now()-start})
       if (emit && text) throw classified
       if(["AI_AUTH_FAILED","AI_RATE_LIMIT"].includes(classified.code))throw classified
       text=""

@@ -75,7 +75,7 @@ export function Practice({id}:{id:string}){
         onClick={()=>{if(n!==stage){if(b.result)select(index);go(n)}}}>{name}</Button>)}
     </nav>}
     {!b.content&&<div role="status" className="flex flex-wrap items-center gap-3 rounded-xl bg-muted p-3 text-sm">
-      {failed?<><span>Chưa tạo xong bài tập. Các phần đã lưu được giữ nguyên.</span><Button onClick={retryGeneration}>Thử lại</Button></>:
+      {failed?<><span>{b.error || "Chưa tạo xong bài tập. Các phần đã lưu được giữ nguyên."}</span><Button onClick={retryGeneration}>Thử lại</Button></>:
         <><Loader2 className="size-4 animate-spin"/>Đang tạo bài cho Set {index+1}. Bạn có thể học flashcard trong lúc chờ.</>}
     </div>}
     <div inert={busy||sync==="conflict"} className="space-y-5">

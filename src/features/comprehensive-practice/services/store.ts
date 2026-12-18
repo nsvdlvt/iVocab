@@ -1,7 +1,7 @@
 import "server-only"
-import { Pool } from "pg"
+import { getPgPool } from "@/lib/db/pool"
 import type {Plan} from "./plan"
-const db=new Pool({connectionString:process.env.DATABASE_URL,max:4,connectionTimeoutMillis:6000,idleTimeoutMillis:15000})
+const db=getPgPool()
 const table="public.practice_sessions"
 export async function insert(user:string,id:string,sources:string[],state:Plan){
   await db.query("insert into "+table+" (id,user_id,sources,state) values ($1,$2,$3,$4) on conflict(id) do nothing",[id,user,sources,state])

@@ -49,7 +49,7 @@ const defaultAiCompleter: AiTextCompleter = async (prompt, signal) => {
     ],
     feature: "quiz",
     temperature: 0.2,
-    maxTokens: prompt.startsWith("LEXICO_WRITE") ? 6400 : 4096,
+    maxTokens: prompt.startsWith("LEXICO_WRITE") ? 4800 : 3400,
     signal,
   });
 

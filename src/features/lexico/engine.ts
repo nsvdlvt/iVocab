@@ -71,10 +71,10 @@ function normalizeCandidate(raw: unknown, fallbackTopic: string) {
   return { ...obj, sentence, topic: matchedTopic, correct_option_id: correctId, options }
 }
 
-export const writePrompt = `Write ONE original natural English HSG contextual MCQ. Use exactly three underscores ___ for the single gap. Correct answer uses given sense of target, inflect if required. Never ask definitions/translations or give hints. Use focus if natural, vary previous contexts. Adapt to weak category. Level 1 foundation, 2 intermediate, 3 upper intermediate, 4 advanced, 5 gifted. Increase nuance, register, syntax and distractor plausibility, not length. Test collocations, idioms, phrasal verbs, forms or fine semantic distinctions. All 4 options A, B, C, D must be distinct; meaning must be an actual Vietnamese translation. Three plausible but clearly indefensible confusables (never use synonyms that could also fit the blank). JSON only:
+export const writePrompt = `Write ONE original natural English HSG contextual MCQ. Use exactly three underscores ___ for the single gap. Correct answer uses given sense of target, inflecting verb/noun/adjective form as grammar requires (e.g. gerund -ing after "stop/avoid", past participle, plural). Never force an ungrammatical base form. Never ask definitions/translations or give hints. Use focus if natural, vary previous contexts. Adapt to weak category. Level 1 foundation, 2 intermediate, 3 upper intermediate, 4 advanced, 5 gifted. Increase nuance, register, syntax and distractor plausibility, not length. Test collocations, idioms, phrasal verbs, forms or fine semantic distinctions. All 4 options A, B, C, D must be distinct; meaning must be an actual Vietnamese translation. Three plausible but clearly indefensible confusables (never use synonyms that could also fit the blank). JSON only:
 {"sentence":"...","topic":"...","options":[{"id":"A","text":"...","meaning":"Nghĩa tiếng Việt","error":"..."}],"correct_option_id":"A"}
 All four IDs A B C D. Correct error none, others one of ${errors}. Actual topic exactly one of ${topics}.`
-export const verifyPrompt = `Independently solve as a bilingual HSG examiner. Substitute all choices. Return JSON only {"acceptable":["B"],"valid":true,"reason":""}. Include ALL defensible IDs. Reject unnatural English, wrong sense, poor distractors, mistranslations, giveaways, wrong grammar topic, ambiguity or repeated contexts. Give brief repair reason if invalid.`
+export const verifyPrompt = `Independently solve as a bilingual HSG examiner. Substitute EVERY choice into ___. Check verb patterns, gerunds/infinitives (e.g. "Stop ___" requires -ing), tense, agreement, collocations, and prepositions. Return JSON only {"acceptable":["B"],"valid":true,"reason":""}. Include ALL grammatically & semantically defensible IDs (empty [] if none fits). Reject ungrammatical keys, unnatural English, wrong sense, poor distractors, mistranslations, giveaways, ambiguity or repeated contexts. Give brief repair reason if invalid.`
 
 export async function generate(target:DeduplicatedTargetWord,plan:Plan,signal:AbortSignal,attempts=4):Promise<Stored> {
   const data={word:target.word.slice(0,140),meaning:[target.meaning,...target.alternativeMeanings].join(" / ").slice(0,500),
@@ -123,8 +123,8 @@ export function grade(q:Stored,selected:string):Grade {
 type Job={target:DeduplicatedTargetWord,plan:Plan}
 const batchPrompt = `Write one natural English HSG MCQ per numeric slot. Compact JSON only:
 {"items":[{"slot":1,"sentence":"The new safeguards will ___ the risk of injury.","topic":"Collocations","options":[["mitigate","giảm nhẹ","none"],["provoke","kích động","collocation"],["arouse","khơi dậy","collocation"],["ease off","dịu đi","phrasal_verb"]],"correct_option_id":"A"}]}.
-Four unique options in A,B,C,D order as [English,Vietnamese,error]. Vary the correct letter. Preserve exact slot IDs. Use the supplied word as the key, preferably unchanged. Replace it with exactly one ___ gap. No target outside the gap. Unique context, appropriate difficulty and focus. Three plausible but unambiguously wrong distractors. Error none only for the key, otherwise one of ${errors}. Topic one of ${topics}.`
-const batchReview = `Independently solve each question as a bilingual English examiner. Return ONLY {"items":[{"slot":1,"acceptable":["A"],"valid":true,"reason":""}]} with each exact numeric slot once, even for one question. List ALL defensible option IDs after substitution. Reject ambiguous, unnatural, mistranslated, off-topic or giveaway questions. Give at most 12 words of repair advice if invalid.`
+Four unique options in A,B,C,D order as [English,Vietnamese,error]. Vary the correct letter. Preserve exact slot IDs. Use the supplied target word as the key, inflecting its grammatical form whenever syntax requires (e.g. gerund -ing after "stop/avoid/keep", past tense/participle, plural). Replace it with exactly one ___ gap. No target outside the gap. Unique context, appropriate difficulty and focus. Three plausible but unambiguously wrong distractors. Error none only for the key, otherwise one of ${errors}. Topic one of ${topics}.`
+const batchReview = `Independently solve each question as a bilingual English examiner. Substitute EVERY option into ___ and verify grammar (e.g. gerund -ing after "stop/avoid", tense, agreement, collocation). Return ONLY {"items":[{"slot":1,"acceptable":["A"],"valid":true,"reason":""}]} with each exact numeric slot once, even for one question. List ALL defensible option IDs after substitution (empty [] if none fits grammatically). Reject ungrammatical keys, ambiguous, unnatural, mistranslated, off-topic or giveaway questions. Give at most 12 words of repair advice if invalid.`
 
 function rows(raw:string,slots:number[]){
   try{
@@ -171,7 +171,7 @@ export async function generateBatch(jobs:Job[],signal:AbortSignal,onReady?:(slot
     const input=pending.map(({slot,plan,data,repair})=>({slot,...data,focus:plan.focus,difficulty:plan.difficulty,weak:plan.weak,mistakes:plan.mistakes,repair}))
     const generated=rows(await complete("GENERATION",batchPrompt,{
       items:input,avoid:[...new Set([...pending.flatMap(e=>e.plan.avoid),...Array.from(accepted.values(),q=>q.sentence)])].slice(-20)
-    },signal,undefined,Math.min(5000,Math.max(1000,pending.length*500))),pending.map(e=>e.slot))
+    },signal,undefined,Math.min(4800,Math.max(1000,pending.length*450))),pending.map(e=>e.slot))
     const checks=[]
     for(const entry of pending){
       const {slot,plan,data}=entry

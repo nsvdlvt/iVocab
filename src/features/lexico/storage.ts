@@ -1,9 +1,9 @@
-import {Pool} from "pg"
+import {getPgPool} from "@/lib/db/pool"
 import type {Stored} from "./engine"
 import type {Diagnostic} from "./protocol"
 import {metric} from "./provider"
 
-const pool = new Pool({connectionString:process.env.DATABASE_URL,max:4,connectionTimeoutMillis:5000,idleTimeoutMillis:15000})
+const pool = getPgPool()
 export class Problem extends Error {
   constructor(
     public status:number,

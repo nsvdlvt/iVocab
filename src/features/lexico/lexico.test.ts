@@ -241,3 +241,37 @@ it("generates ten questions in one prompt, verifies independently, repairs only 
   expect(bodies[2].items[0].slot).toBe(5)
   expect(JSON.stringify(bodies[1])).not.toContain("correct_option_id")
 })
+
+it("accepts gerund inflection faffing around for faff around and rejects ungrammatical base form",async()=>{
+  const fetcher=mockProvider()
+  const [target]=deduplicateSelectedVocabulary([{id:"faff",word:"faff around",meaning:"lãng phí thời gian"} as SelectableVocabularyWord])
+  const ungrammatical={
+    sentence:"Stop ___ with your phone and focus on finishing your homework before dinner.",
+    topic:"Phrasal Verbs",
+    options:[
+      {id:"A",text:"faff around",meaning:"lãng phí thời gian",error:"none"},
+      {id:"B",text:"faffed around",meaning:"đã lãng phí thời gian",error:"grammar"},
+      {id:"C",text:"to faffing around",meaning:"sai cấu trúc",error:"grammar"},
+      {id:"D",text:"faffs around",meaning:"lãng phí thời gian",error:"grammar"},
+    ],
+    correct_option_id:"A"
+  }
+  const fixed={
+    sentence:"Stop ___ with your phone and focus on finishing your homework before dinner.",
+    topic:"Phrasal Verbs",
+    options:[
+      {id:"A",text:"faffing around",meaning:"lãng phí thời gian",error:"none"},
+      {id:"B",text:"faff around",meaning:"lãng phí thời gian (nguyên mẫu)",error:"verb_pattern"},
+      {id:"C",text:"faffed around",meaning:"đã lãng phí thời gian",error:"tense"},
+      {id:"D",text:"to faff around",meaning:"lãng phí thời gian (to-infinitive)",error:"verb_pattern"},
+    ],
+    correct_option_id:"A"
+  }
+  fetcher
+    .mockResolvedValueOnce(jsonReply(ungrammatical))
+    .mockResolvedValueOnce(jsonReply({acceptable:[],valid:false,reason:"Stop requires gerund -ing (faffing around), not base verb faff around."}))
+    .mockResolvedValueOnce(jsonReply(fixed))
+    .mockResolvedValueOnce(jsonReply({acceptable:["A"],valid:true,reason:""}))
+  const result=await generate(target,plan,new AbortController().signal)
+  expect(result.options.find(o=>o.id===result.correct_option_id)?.text).toBe("faffing around")
+})

@@ -11,15 +11,15 @@ const diagnostic = z.object({
 const translationRule = "Translate the completed sentence naturally into Vietnamese. Wrap only the exact Vietnamese equivalent of the English key in **...** once, preserving its contextual meaning. No other formatting in the translation."
 const translatePrompt = translationRule + " Return only the translation on one line without labels, quotes or notes."
 
-const explanationRule = `Viết toàn bộ lời giải bằng tiếng Việt có dấu. Chỉ giữ tiếng Anh khi trích từ hoặc cấu trúc trong đề. Dùng thuật ngữ tiếng Việt như danh từ, trạng từ, chủ ngữ.
-Giải thích vì sao lựa chọn sai và vì sao đáp án đúng phù hợp với ngữ cảnh. Nếu từ không tồn tại, đừng gán cho nó một từ loại chỉ dựa vào đuôi từ. Viết 1–3 câu ngắn, tối đa 65 từ. In đậm từ quan trọng bằng **. Không chép lại cả câu hay phân tích các lựa chọn khác.`
+const explanationRule = `Viết lời giải bằng tiếng Việt có dấu (1–3 câu ngắn, tối đa 65 từ). Chỉ giữ tiếng Anh khi trích từ trong đề, dùng thuật ngữ tiếng Việt (danh động từ, động từ nguyên mẫu, chủ ngữ...).
+Trong input: "selected" là lựa chọn SAI của người học, "key" là đáp án ĐÚNG. Giải thích rõ vì sao "selected" sai ngữ pháp/ngữ nghĩa và vì sao "key" đúng. In đậm từ quan trọng bằng **. Không chép lại cả câu hay phân tích các lựa chọn khác.`
 
 const mistakePrompt = `${explanationRule}
-Trả về đúng ba dòng với các nhãn sau, không thêm tiêu đề:
-mistake_analysis: Lời giải bằng tiếng Việt. Ví dụ về cách diễn đạt: Sau **could** cần động từ nguyên mẫu nên dùng **mitigate**, không dùng **mitigating**.
-translation: Dịch câu đã điền sang tiếng Việt tự nhiên. Đặt riêng phần nghĩa của đáp án đúng giữa **...** một lần.
+Trả về đúng 3 dòng với nhãn chính xác:
+mistake_analysis: Giải thích vì sao **selected** sai và vì sao **key** đúng. Ví dụ: Sau **stop** cần danh động từ để chỉ việc ngừng làm gì nên dùng **faffing around**, không dùng động từ nguyên mẫu **faff around**.
+translation: Dịch câu đã điền sang tiếng Việt tự nhiên, đặt nghĩa của **key** giữa **...** một lần.
 diagnostic: {"category":"grammar","confidence":0.9,"evidence":"dấu hiệu ngắn bằng tiếng Việt","invalid":false}
-Chọn category phù hợp trong ${errors}. Chỉ đặt invalid=true nếu đề mơ hồ hoặc có lỗi. Không đổi đáp án.`
+Chọn category trong ${errors}. Chỉ đặt invalid=true nếu đề mơ hồ hoặc key sai ngữ pháp.`
 
 type Emit = (event:Event)=>void
 type Field = Exclude<Section,"corrected_sentence"> | "diagnostic"
@@ -90,8 +90,19 @@ export function parseFields(emit:Emit){
       }
     },
     end(){
-      if(prefix.trim() || Object.values(values).some(v=>!v.trim()))throw Error("Incomplete analysis")
-      return diagnostic.parse(JSON.parse(values.diagnostic))
+      if(prefix.trim() || !values.mistake_analysis.trim() || !values.translation.trim() || !values.diagnostic.trim())throw Error("Incomplete analysis")
+      const rawDiag=values.diagnostic.trim()
+      const start=rawDiag.indexOf("{")
+      const end=rawDiag.lastIndexOf("}")
+      const jsonSlice=start!==-1 && end>start ? rawDiag.slice(start,end+1) : rawDiag
+      let parsed:unknown
+      try{
+        parsed=JSON.parse(jsonSlice)
+      }catch{
+        // Recover from truncated JSON stream while still rejecting explicit empty/invalid objects like "{}"
+        return {category:"grammar" as const,confidence:0.5,evidence:"Phân tích từ phản hồi AI",invalid:false}
+      }
+      return diagnostic.parse(parsed)
     }
   }
 }
